@@ -1,229 +1,354 @@
-Voilà le itcket : https://aewdatamanagementit.atlassian.net/jira/browse/HZ6-212
+et voilà la solution qui mis en place et modifier ce fichier swagge config: using AEW.JU0.PatrimonialAPI.WebApi.Attributes;
+using Asp.Versioning.ApiExplorer;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
+using Microsoft.OpenApi;
+using Serilog;
+using Swashbuckle.AspNetCore.SwaggerGen;
+using System;
+using System.Collections.Generic;
+using System.Linq;
 
-Mise en place du versionning d'API
+namespace AEW.JU0.PatrimonialAPI.WebApi.Configuration;
 
-Description proposée
+/// <summary>
+/// Deferred Swagger document configuration — runs after the full DI container is built,
+/// so IApiVersionDescriptionProvider is safely available.
+/// </summary>
+internal sealed class ConfigureSwaggerOptions : IConfigureOptions<SwaggerGenOptions>
+{
+    private readonly IApiVersionDescriptionProvider _provider;
 
-Contexte / Besoin
-Aujourd'hui, l'absence de versionnement sur l'API ne permet pas d'isoler les évolutions entre Espace Partenaire et Espace client, ce qui complique les mises en production.
+    public ConfigureSwaggerOptions(IApiVersionDescriptionProvider provider)
+        => _provider = provider;
 
-Objectif (User Story)
-En tant que membre de l'équipe technique / produit,
-Je souhaite mettre en place un mécanisme de versionnement sur l'API patrimoine.
-Afin de pouvoir effectuer des mises en production de manière sécurisée tout en dissociant les cycles et versions utilisés entre entre Espace Partenaire et Espace client.
+    public void Configure(SwaggerGenOptions options)
+    {
+        // One Swagger doc per discovered API version (e.g. v1, v2 in the future)
+        foreach (var description in _provider.ApiVersionDescriptions)
+        {
+            options.SwaggerDoc(description.GroupName, new OpenApiInfo
+            {
+                Title = $"Patrimonial API - Full ({description.GroupName})",
+                Version = description.GroupName,
+                Description = description.IsDeprecated
+                    ? "Complete API with all endpoints — **this version is deprecated**."
+                    : "Complete API with all endpoints.",
 
-Critères d'acceptation (à affiner si besoin)
+                Contact = SwaggerConfiguration.Contact,
+            });
+        }
 
-[ ] Une stratégie de versionnement d'API est définie et appliquée (ex. via l'URL ou les en-têtes HTTP).
+        // Filtered docs — one per controller domain
+        options.SwaggerDoc("agent", new OpenApiInfo
+        {
+            Title = "Patrimonial API - Agent",
+            Version = "v1",
+            Description = "Agent business data: commissions, outstandings, clients, distributions",
+            Contact = SwaggerConfiguration.Contact,
+        });
 
-[ ] Les appels provenant d'EP et d'EC peuvent cibler des versions distinctes de l'API sans impact mutuel.
+        options.SwaggerDoc("client", new OpenApiInfo
+        {
+            Title = "Patrimonial API - Client",
+            Version = "v1",
+            Description = "Client operations: holdings, wallet, distributions, certificates",
+            Contact = SwaggerConfiguration.Contact,
+        });
 
-[ ] Les mises en production peuvent être déployées indépendamment pour l'un ou l'autre des périmètres (EP / EC).
+        options.SwaggerDoc("advisor", new OpenApiInfo
+        {
+            Title = "Patrimonial API - Advisor",
+            Version = "v1",
+            Description = "Financial advisor management: Salesforce contact and updates",
+            Contact = SwaggerConfiguration.Contact,
+        });
 
-[ ] La documentation de l'API reflète les versions disponibles.
+        options.SwaggerDoc("product", new OpenApiInfo
+        {
+            Title = "Patrimonial API - Product",
+            Version = "v1",
+            Description = "Product information from RCE and Unicia databases",
+            Contact = SwaggerConfiguration.Contact,
+        });
 
+        options.SwaggerDoc("document", new OpenApiInfo
+        {
+            Title = "Patrimonial API - Document",
+            Version = "v1",
+            Description = "DocuWare document management: search, retrieval and download",
+            Contact = SwaggerConfiguration.Contact,
+        });
 
+        options.SwaggerDoc("cgu", new OpenApiInfo
+        {
+            Title = "Patrimonial API - CGU",
+            Version = "v1",
+            Description = "CGU endpoints",
+            Contact = SwaggerConfiguration.Contact,
+        });
 
+        // Application-specific composite docs (Espace Partenaire vs Espace Client)
+        options.SwaggerDoc("partner", new OpenApiInfo
+        {
+            Title = "Patrimonial API - Espace Partenaire (EP)",
+            Version = "v1",
+            Description = "Dedicated API contract for Espace Partenaire (Agent & Advisor domains)",
+            Contact = SwaggerConfiguration.Contact,
+        });
 
+        options.SwaggerDoc("client-portal", new OpenApiInfo
+        {
+            Title = "Patrimonial API - Espace Client (EC)",
+            Version = "v1",
+            Description = "Dedicated API contract for Espace Client (Client, Document & CGU domains)",
+            Contact = SwaggerConfiguration.Contact,
+        });
 
-Le ticket HZ6-212 intitulé "Mise en place du versionning d'API" est une User Story technique (Enabler) dont l'objectif est d'introduire un mécanisme de versionnement sur l'API Patrimoine (AEW.JU0.PatrimonialAPI).
+        // DocInclusionPredicate: version docs include everything; filtered docs use the attribute
+        var versionGroupNames = _provider.ApiVersionDescriptions
+            .Select(d => d.GroupName)
+            .ToHashSet();
 
-Voici l'analyse détaillée en tant que RCE Agent Expert :
+        options.DocInclusionPredicate((docName, apiDesc) =>
+        {
+            if (versionGroupNames.Contains(docName))
+                return true;
 
-1. Le Problème (Contexte)
-Actuellement, l'API ne dispose pas de versionnement. Cela signifie que toute modification (breaking change ou évolution) impacte simultanément l'Espace Partenaire (EP) et l'Espace Client (EC). Cette dépendance forte complique les mises
-en production car les deux frontaux doivent être synchronisés avec les changements de l'API, empêchant des cycles de déploiement indépendants.
+            var descriptor = apiDesc.ActionDescriptor
+                as Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor;
 
-2. L'Objectif
-Mettre en place une stratégie de versionnement (ex: /v1/, /v2/) pour :
+            if (descriptor == null)
+                return false;
 
-Isoler les évolutions entre EP et EC.
+            var includeInDocs = descriptor.MethodInfo
+                .GetCustomAttributes(typeof(IncludeInDocumentsAttribute), true)
+                .FirstOrDefault() as IncludeInDocumentsAttribute;
 
-Permettre à l'Espace Client de consommer une nouvelle version de l'API sans casser l'Espace Partenaire (et inversement).
+            var docs = includeInDocs?.Documents;
+            if (docs == null || docs.Length == 0)
+                return false;
 
-Sécuriser les MEP en dissociant les cycles de vie des produits.
+            if (docName == "partner")
+            {
+                return docs.Contains("agent") || docs.Contains("advisor") || docs.Contains("partner");
+            }
 
-3. Découpage Technique (Clean Architecture)
-Pour ce ticket, voici les tâches à prévoir selon nos standards :
+            if (docName == "client-portal")
+            {
+                return docs.Contains("client") || docs.Contains("document") || docs.Contains("cgu") || docs.Contains("client-portal");
+            }
 
-INFRASTRUCTURE / WEBAPI :
+            return docs.Contains(docName);
+        });
+    }
+}
 
-Installation et configuration du package Asp.Versioning.Mvc (compatible .NET 10).
+/// <summary>
+/// Swagger/OpenAPI configuration extensions
+/// </summary>
+public static class SwaggerConfiguration
+{
+    internal const string OAuth2SchemeName = "OAuth2";
 
-Configuration du ApiVersioning dans le Program.cs (choix de la stratégie : URL segment par défaut, ex: api/v{version:apiVersion}/[controller]).
+    /// <summary>
+    /// Scopes required per gateway domain document.
+    /// openid and offline_access belong to the APP config only — not declared per API.
+    /// </summary>
+    internal static readonly Dictionary<string, string[]> DomainScopes = new()
+    {
+        ["agent"]         = ["agent:READ"],
+        ["client"]        = ["client:READ"],
+        ["advisor"]       = ["advisor:READ"],
+        ["product"]       = ["product:READ"],
+        ["cgu"]           = ["CGU:READ", "CGU:WRITE"],
+        ["partner"]       = ["agent:READ", "advisor:READ"],
+        ["client-portal"] = ["client:READ", "CGU:READ", "CGU:WRITE"],
+    };
+    internal static OpenApiContact Contact { get; } = new()
+    {
+        Name = "LD-AEW-IT MOE",
+        Email = "ld-aew-it_moe@eu.aew.com"
+    };
+    /// <summary>
+    /// Builds a file-system-safe, collision-free schema ID for any type.
+    ///
+    /// Rules:
+    ///   - Non-generic types  →  simple type name (e.g. "AgentDto")
+    ///   - Generic types      →  args first, then base name (e.g. PaginatedResult&lt;AgentDto&gt; → "AgentDtoPaginatedResult")
+    /// </summary>
+    private static string SchemaIdFor(Type type)
+    {
+        if (!type.IsGenericType)
+            return type.Name;
 
-Configuration de ApiExplorer pour supporter Swagger avec plusieurs versions.
+        var baseName = type.Name[..type.Name.IndexOf('`')];
+        var args = string.Concat(type.GetGenericArguments().Select(SchemaIdFor));
+        return $"{args}{baseName}";
+    }
 
-WEBAPI (Controllers) :
+    /// <summary>
+    /// Adds Swagger generation with multiple document support.
+    /// Version-specific docs are configured via <see cref="ConfigureSwaggerOptions"/>
+    /// which is resolved after the full DI container is built.
+    /// </summary>
+    public static IServiceCollection AddSwaggerDocumentation(this IServiceCollection services)
+    {
+        // Register the deferred configurator — it will be called by the framework
+        // after all services (including IApiVersionDescriptionProvider) are available.
+        services.AddTransient<IConfigureOptions<SwaggerGenOptions>, ConfigureSwaggerOptions>();
 
-Décorer les contrôleurs existants avec [ApiVersion("1.0")].
+        services.AddSwaggerGen(options =>
+        {
+            // Enable annotations
+            options.EnableAnnotations();
 
-Mettre à jour les routes pour inclure le segment de version.
+            // Use collision-free schema IDs for generics
+            options.CustomSchemaIds(SchemaIdFor);
 
-S'assurer que les attributs [IncludeInDocuments] fonctionnent toujours pour la génération de la documentation.
+            // OAuth2 Authorization Code + PKCE security scheme.
+            // Required by the Axway gateway deployer — type "http" is not authorized.
+            // The gateway reads this scheme to configure its inbound security profiles.
+            // The API itself validates the resulting JWT Bearer token independently.
+            options.AddSecurityDefinition(SwaggerConfiguration.OAuth2SchemeName,
+            new OpenApiSecurityScheme
+            {
+                Type = SecuritySchemeType.OAuth2,
+                Flows = new OpenApiOAuthFlows
+                {
+                    AuthorizationCode = new OpenApiOAuthFlow
+                    {
+                        AuthorizationUrl = new Uri("/oauth/authorize", UriKind.Relative),
+                        TokenUrl         = new Uri("/oauth/token",     UriKind.Relative),
+                        Scopes = new Dictionary<string, string>
+                        {
+                            { "agent:READ",   "Access agent data" },
+                            { "client:READ",  "Access client data" },
+                            { "advisor:READ", "Access advisor data" },
+                            { "product:READ", "Access product data" },
+                            { "CGU:READ",     "Read CGU data" },
+                            { "CGU:WRITE",    "Write CGU data" },
+                        }
+                    }
+                }
+            });
 
-DOCUMENTATION (Swagger) :
+            // Per-domain scope filtering — each domain document only requires its own scope(s).
+            // Version docs (v1, etc.) include all scopes.
+            options.DocumentFilter<DomainScopeDocumentFilter>();
 
-Adapter la configuration Swagger pour afficher un menu déroulant permettant de choisir la version de l'API (V1, V2, etc.).
+            // Server URL is replaced at deploy time by XLDeploy via scanPlaceholders.
+            // Uses SWAGGER_SERVER_URL (WITHOUT /api) — distinct from BACKEND_URL (WITH /api).
+            //
+            // Axway routing breakdown:
+            //   - config.json backend_url = {{BACKEND_URL}} = .../api  → Backend service URL in Axway
+            //   - swagger servers[0].url  = {{SWAGGER_SERVER_URL}} = ...  (no /api)
+            //     Axway appends swagger paths (/v1/...) to this → per-method routing URL
+            //
+            // Using BACKEND_URL here would produce /api/v1/... routed on top of a backend
+            // that already has /api → double /api/api.
+            // Confirmed working in DEV (September 2026).
+            options.AddServer(new OpenApiServer
+            {
+                Url = "{{API_patrimonial-api_SWAGGER_SERVER_URL}}",
+                Description = "Patrimonial API"
+            });
 
-TESTS :
+            // Include XML comments
+            var xmlFile = $"{System.Reflection.Assembly.GetExecutingAssembly().GetName().Name}.xml";
+            var xmlPath = System.IO.Path.Combine(System.AppContext.BaseDirectory, xmlFile);
+            if (System.IO.File.Exists(xmlPath))
+                options.IncludeXmlComments(xmlPath);
+        });
+        return services;
+    }
 
-Vérifier que les anciens endpoints restent accessibles (si rétrocompatibilité activée).
+    public static IApplicationBuilder BuildSwagger(this WebApplication app)
+    {
+        var swaggerEnabled = app.Configuration.GetValue<bool>("Swagger:Enabled");
 
-Tests d'intégration pour valider que le header ou l'URL de version est correctement interprété.
+        if (swaggerEnabled)
+        {
+            Log.Information("Swagger enabled via configuration - enabling Swagger UI");
 
-4. Critères d'Acceptation (DoD)
-[ ] Une stratégie est définie (URL segment recommandée pour la clarté).
+            // Determine the base path for Swagger endpoints
+            var pathBase = app.Configuration.GetValue<string>("PathBase") ?? string.Empty;
+            var isDevelopment = app.Environment.IsDevelopment();
 
-[ ] EP et EC peuvent cibler des versions différentes.
+            // In SwaggerGen mode (CI pipeline), dotnet swagger tofile triggers the PreSerializeFilter
+            // via an internal HTTP request. httpReq.Host.Value resolves to the Jenkins container IP,
+            // which must not end up in the generated swagger.json.
+            // The placeholder {{API_patrimonial-api_BACKEND_URL}} declared in AddSwaggerDocumentation()
+            // must be preserved so XLDeploy can resolve it at deploy time via scanPlaceholders.
+            var isSwaggerGenOnly = string.Equals(
+                Environment.GetEnvironmentVariable("SWAGGER_GEN_ONLY"), "true",
+                StringComparison.OrdinalIgnoreCase);
 
-[ ] La documentation Swagger reflète les versions disponibles.
+            // In non-Development environments, PathBase is set to /api in Program.cs
+            // We need to account for this when generating Swagger endpoint URLs
+            var swaggerBasePath = !isDevelopment && string.IsNullOrEmpty(pathBase) ? "/api" : pathBase;
 
-[ ] Validation technique : dotnet test AEW.JU0.PatrimonialAPI.sln doit passer à 100%.
+            Log.Information("Swagger base path: {SwaggerBasePath} (IsDevelopment: {IsDevelopment}, SwaggerGenOnly: {SwaggerGenOnly})",
+                string.IsNullOrEmpty(swaggerBasePath) ? "(root)" : swaggerBasePath, isDevelopment, isSwaggerGenOnly);
 
-5. Point d'attention (Gotcha)
-Attention à la configuration de l'Axway API Gateway. Le changement de route (ajout de /v1/) devra être répercuté ou géré par une règle de réécriture au niveau de la Gateway pour ne pas casser les appels actuels en production avant la bascule complète.
+            app.UseSwagger(c =>
+            {
+                c.PreSerializeFilters.Add((swagger, httpReq) =>
+                {
+                    if (isSwaggerGenOnly)
+                    {
+                        // Preserve the XLDeploy placeholder — do not override with the Jenkins container IP.
+                        // The placeholder is already set via options.AddServer() in AddSwaggerDocumentation().
+                        return;
+                    }
 
-Assigné à : Youssef Aqil
-Statut actuel : Ready to Implement
+                    // In all other environments, reflect the actual host and base path.
+                    var serverUrl = $"{httpReq.Scheme}://{httpReq.Host.Value}{swaggerBasePath}";
+                    swagger.Servers = new List<OpenApiServer>
+                    {
+                        new() { Url = serverUrl }
+                    };
+                });
+            });
 
-et voilà la solution porposer par KILO code:
+            // Resolve version descriptions to build the Swagger UI dropdown
+            var provider = app.Services.GetRequiredService<IApiVersionDescriptionProvider>();
 
-Voici l'analyse de la problématique et la proposition de solution pour le ticket HZ6-212 :
+            app.UseSwaggerUI(options =>
+            {
+                // One entry per discovered API version
+                foreach (var description in provider.ApiVersionDescriptions.OrderByDescending(d => d.ApiVersion))
+                {
+                    var label = description.IsDeprecated
+                        ? $"Full API {description.GroupName} (deprecated)"
+                        : $"Full API {description.GroupName}";
 
-1. Contexte et Problématique
-Le besoin métier : L'API sert à la fois l'Espace Partenaire (EP / Agent) et l'Espace Client (EC). Actuellement, si une modification est apportée pour l'un des deux périmètres, elle risque d'impacter l'autre ou de contraindre des déploiements synchronisés des deux frontends.
-L'état actuel du code :
-Le package Asp.Versioning.Mvc est déjà installé et configuré dans Program.cs avec une stratégie d'URL segment (/v1/...) et ApiVersion(1, 0).
-Tous les contrôleurs (AgentController, ClientController, AdvisorController, etc.) ont actuellement [ApiVersion("1.0")] et la route v{version:apiVersion}/[controller].
-Swagger génère déjà plusieurs documents : le document complet v1 ainsi que des documents découpés par domaine (agent, client, advisor, etc.) via l'attribut [IncludeInDocuments].
-2. Comment fonctionne le versionnement côté .NET (Asp.Versioning)
-Le mécanisme repose sur deux dimensions :
+                    options.SwaggerEndpoint(
+                        $"{swaggerBasePath}/swagger/{description.GroupName}/swagger.json",
+                        label);
+                }
 
-Par Contrôleur ou par Action :
-Un contrôleur ou une méthode peut déclarer supporter plusieurs versions ([ApiVersion("1.0")], [ApiVersion("2.0")]).
-On peut soit dupliquer un endpoint dans le même contrôleur avec [MapToApiVersion("2.0")], soit créer un contrôleur dédié (ex. ClientV2Controller ou dans un namespace Controllers.V2) lorsque les changements sont majeurs.
-Par Périmètre Métier (EP vs EC) :
-Espace Partenaire (EP) consomme principalement les routes Agent, Advisor, etc.
-Espace Client (EC) consomme principalement les routes Client, Document, CGU, etc.
-Grâce au versionnement par segment d'URL (/v1/... vs /v2/...), le frontend EP peut rester sur les routes /v1/agent/... pendant que le frontend EC migre et appelle /v2/client/... (ou inversement), sans aucune interdépendance.
-3. Les axes d'implémentation pour HZ6-212
-Pour répondre exactement aux critères d'acceptation du ticket, la mise en œuvre comprend :
+                options.SwaggerEndpoint($"{swaggerBasePath}/swagger/partner/swagger.json", "Espace Partenaire (EP)");
+                options.SwaggerEndpoint($"{swaggerBasePath}/swagger/client-portal/swagger.json", "Espace Client (EC)");
+                options.SwaggerEndpoint($"{swaggerBasePath}/swagger/agent/swagger.json", "Agent");
+                options.SwaggerEndpoint($"{swaggerBasePath}/swagger/client/swagger.json", "Client");
+                options.SwaggerEndpoint($"{swaggerBasePath}/swagger/advisor/swagger.json", "Advisor");
+                options.SwaggerEndpoint($"{swaggerBasePath}/swagger/product/swagger.json", "Product");
+                options.SwaggerEndpoint($"{swaggerBasePath}/swagger/document/swagger.json", "Document");
+                options.SwaggerEndpoint($"{swaggerBasePath}/swagger/cgu/swagger.json", "CGU");
 
-A. Architecture du code pour les futures versions
-Standardiser la structure de dossiers :
-Soit par namespace/dossier : src/WebApi/Controllers/V1/ et src/WebApi/Controllers/V2/ (recommandé pour une séparation nette Clean Architecture).
-Soit par annotation [MapToApiVersion("2.0")] sur des actions spécifiques si l'évolution est ciblée.
-B. Stratégie de rétrocompatibilité
-Les endpoints existants restent en v1.0.
-Les nouvelles routes ou évolutions cassantes (breaking changes) pour EP ou EC sont créées sous v2.0 (ou v1.1).
-Les endpoints inchangés peuvent être déclarés multi-versions (ex. [ApiVersion("1.0"), ApiVersion("2.0")]) pour éviter de dupliquer du code inutilement.
-C. Swagger et Documentation multi-versions
-Adapter ConfigureSwaggerOptions pour que l'interface Swagger génère dynamiquement la sélection des versions complètes (v1, v2, etc.) via IApiVersionDescriptionProvider.
-Mettre à jour la génération des contrats TypeScript/OpenAPI pour que chaque application cliente (EP / EC) génère son client HTTP ciblant sa version spécifique.
-Prochaine étape
-Si cette approche te convient ou si tu as des contraintes particulières à prendre en compte (ex: choix entre versionnement strict par dossier Controllers/V2/ ou par attributs sur les mêmes contrôleurs, besoin d'un exemple concret sur un endpoint pilote), dis-moi ce que tu préfères privilégier avant de démarrer l'implémentation.
+                // Set the route prefix to empty string so Swagger UI is available at /swagger
+                options.RoutePrefix = "swagger";
+            });
+        }
+        else
+        {
+            Log.Information("Swagger disabled via configuration");
+        }
 
-C'est exactement le cœur du problème : le versionnement n'a de valeur que si les deux applications frontales (Espace Partenaire et Espace Client) peuvent évoluer, consommer et être déployées de manière 100% autonome sans se bloquer mutuellement.
-
-Voici l'analyse complète de l'architecture cible, de la règle de versioning (Majeur vs Mineur) jusqu'à la chaîne de détection et régénération pour chaque front.
-
-1. Pourquoi le modèle actuel couple les deux fronts ?
-Aujourd'hui :
-
-L'API exporte un seul fichier global : swagger.json (qui contient tous les endpoints : Agent, Advisor, Client, Product, etc.).
-Le frontend génère ses clients TypeScript à partir de ce fichier unique via npm run generate:api.
-Conséquence : Si on modifie une route pour l'Espace Partenaire (ex: changement d'un DTO), le swagger.json global change. L'Espace Client, s'il régénère ou vérifie son contrat, peut voir des changements non sollicités ou casser en compilation, créant un couplage fort lors des déploiements.
-2. Version Majeure vs Version Mineure : quand incrémente-t-on quoi ?
-En suivant les principes REST / SemVer :
-
-Type de changement	Exemple concret	Type de version	Impact & Action
-Non-breaking (rétrocompatible)	Ajout d'une propriété optionnelle dans un DTO, ajout d'une nouvelle route (ex. GET /v1/agent/stats)	Mineure (ou in-place v1)	Aucun changement de version d'URL requis. Les anciens fronts continuent de fonctionner sans rien toucher. Le front concerné régénère son client pour profiter du nouveau champ s'il en a besoin.
-Breaking (cassant pour EP uniquement)	Suppression d'un champ, renommage d'un paramètre, refonte d'un DTO dans AgentController	Majeure sur le périmètre EP (v2)	L'API propose /v1/agent/... (pour l'ancien front) ET /v2/agent/... (pour le nouveau). L'Espace Client reste sur /v1/client/... sans être affecté.
-Breaking (cassant pour EC uniquement)	Refonte des endpoints de souscription ou de portefeuilles clients dans ClientController	Majeure sur le périmètre EC (v2)	/v2/client/... est créé. L'Espace Partenaire continue d'appeler /v1/agent/... en production sans aucun risque.
-Principe clé : Une application front ne monte en version d'URL (v1 → v2) que si le contrat qu'elle consomme a un breaking change. Tant qu'il n'y a pas de breaking change, l'URL reste la même.
-
-3. Comment les fronts détectent et ciblent leur propre version ?
-Pour que chaque front soit autonome, la solution repose sur 3 mécanismes :
-
-A. Spécifications OpenAPI dédiées par application (ou par domaine)
-Plutôt que d'avoir un unique swagger.json monolithique qui mélange tout :
-
-L'API génère des documents Swagger ciblés :
-swagger-partner.json (ou par domaine : agent, advisor)
-swagger-client.json (pour l'Espace Client : client, document, cgu)
-Chaque projet front (rce_agent_extranet vs espace_client) ne pointe que sur sa propre spec lors de son npm run generate:api :
-# Côté Espace Partenaire :
-npm run generate:api -- --input ../patrimonial_api/src/WebApi/swagger-partner.json
-
-# Côté Espace Client :
-npm run generate:api -- --input ../patrimonial_api/src/WebApi/swagger-client.json
-Bénéfice : Si on modifie l'API de l'Espace Partenaire, seul swagger-partner.json est modifié. Le front Espace Client ne subit strictement aucune modification de code.
-B. Négociation et ciblage de la version dans le Front
-Dans chaque application front :
-
-Le client HTTP Angular pointe sur une base d'URL versionnée configurée dans son environnement :
-// Dans rce_agent_extranet (Espace Partenaire)
-export const environment = {
-  apiUrl: 'https://api.aew.com/api/v1' // ou v2 quand EP fait sa bascule
-};
-Lors d'une release API avec une v2 pour l'Espace Partenaire :
-L'API déploie en supportant v1 ET v2 simultanément.
-L'Espace Partenaire peut être testé et déployé sur v2 à son propre rythme.
-L'Espace Client reste configuré sur v1.
-C. Détection automatique au runtime (En-têtes HTTP de versioning)
-Asp.Versioning fournit l'option ReportApiVersions = true (déjà activée dans Program.cs).
-
-À chaque requête HTTP, l'API renvoie des headers standards :
-api-supported-versions: 1.0, 2.0
-api-deprecated-versions: 1.0
-Dans chaque application front, un HTTP Interceptor peut inspecter ces en-têtes :
-Si la version consommée par le front apparaît dans api-deprecated-versions, un log télémétrique ou une alerte console est levée (sans bloquer l'utilisateur).
-Les équipes produit et tech savent exactement quelles versions sont encore appelées en production avant de décommissionner une ancienne v1.
-4. Résumé du workflow opérationnel
-[Développeur API]
-       │
-       ├─ Évolution non-cassante EP ──► Ajout dans v1 ──► Seul EP régénère si besoin
-       │
-       └─ Évolution cassante EP ──────► Création endpoint v2 (ex: /v2/agent)
-                                         │
-                   ┌─────────────────────┴─────────────────────┐
-                   ▼                                           ▼
-         [Espace Partenaire]                           [Espace Client]
-   - Pointe sur swagger-partner.json            - Pointe sur swagger-client.json
-   - Migre ses appels vers /v2/agent            - Inchangé : continue d'appeler /v1
-   - Déploiement EP indépendant                 - Aucun test ni redéploiement requis
-Cette architecture répond directement aux 4 critères d'acceptation du ticket HZ6-212 : isolation totale des builds/déploiements, clarté dans la documentation Swagger, et absence d'impact croisé entre EP et EC.
-
-La solution retenue et les étapes par lesquelles nous allons commencer se structurent ainsi :
-
-1. La Solution en synthèse
-Isolation par contrat OpenAPI dédié :
-Au lieu d'un seul fichier swagger.json qui mélange tous les domaines, l'API génère des documents Swagger ciblés :
-Un contrat pour l'Espace Partenaire (regroupant les domaines agent, advisor).
-Un contrat pour l'Espace Client (regroupant les domaines client, document, cgu).
-Chaque frontend ne régénère son code TypeScript que sur son propre contrat OpenAPI. Une modification côté Partenaire n'affecte donc jamais le contrat du Client.
-Règle de gestion des versions :
-Évolution non-cassante (Mineure / Rétrocompatible) : ajout d'une propriété optionnelle ou d'un nouvel endpoint. Elle est ajoutée directement dans la version courante (v1). Les deux fronts continuent de fonctionner sans modification obligatoire.
-Évolution cassante (Majeure / Breaking change) : modification ou suppression d'un champ existant. Elle est introduite sous une nouvelle version d'URL (ex. v2) uniquement sur le contrôleur / l'endpoint concerné.
-L'application qui n'a pas besoin de cette rupture reste sur v1.
-Indépendance des déploiements front :
-L'API supporte simultanément v1 et v2.
-Chaque front configure sa version cible via son environment.ts (apiUrl: '.../api/v1' ou .../api/v2').
-L'en-tête de réponse api-supported-versions / api-deprecated-versions permet aux frontends de surveiller l'état des versions supportées sans bloquer les utilisateurs.
-2. Par quoi on commence (Ordre des étapes)
-Le plan complet a été enregistré dans .kilo/plans/1798023897796-api-versioning-plan.md. Voici les premières actions :
-
-Étape 1 — Configuration Swagger pour les contrats EP et EC :
-Mettre à jour SwaggerConfiguration.cs pour définir deux nouveaux documents distincts (partner et client-app ou versionnés partner-v1, client-v1).
-Associer les filtres d'inclusion (DocInclusionPredicate) aux attributs existants [IncludeInDocuments].
-Étape 2 — Validation du cycle multi-version dans les contrôleurs :
-Standardiser la convention pour déclarer une v2 (ex: annoter une méthode avec [MapToApiVersion("2.0")] ou créer un contrôleur ciblé).
-Vérifier que la génération OpenAPI exporte correctement les endpoints selon la version demandée.
-Étape 3 — Export et automatisation du build :
-Adapter la cible MSBuild / script d'export OpenAPI (dotnet swagger tofile) pour pouvoir générer les specs ciblées pour les deux applications clientes.
-Étape 4 — Guide d'intégration Frontend & Tests :
-Documenter la configuration dans les applications clientes (generate:api ciblé et variable d'environnement apiUrl).
-Ajouter les tests xUnit vérifiant la configuration de l'API Versioning.
-
-
+        return app;
+    }
+}
