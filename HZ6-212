@@ -1,0 +1,96 @@
+https://aewdatamanagementit.atlassian.net/jira/browse/HZ6-212
+
+Mise en place du versionning d'API
+
+Description proposée
+
+Contexte / Besoin
+Aujourd'hui, l'absence de versionnement sur l'API ne permet pas d'isoler les évolutions entre Espace Partenaire et Espace client, ce qui complique les mises en production.
+
+Objectif (User Story)
+En tant que membre de l'équipe technique / produit,
+Je souhaite mettre en place un mécanisme de versionnement sur l'API patrimoine.
+Afin de pouvoir effectuer des mises en production de manière sécurisée tout en dissociant les cycles et versions utilisés entre entre Espace Partenaire et Espace client.
+
+Critères d'acceptation (à affiner si besoin)
+
+[ ] Une stratégie de versionnement d'API est définie et appliquée (ex. via l'URL ou les en-têtes HTTP).
+
+[ ] Les appels provenant d'EP et d'EC peuvent cibler des versions distinctes de l'API sans impact mutuel.
+
+[ ] Les mises en production peuvent être déployées indépendamment pour l'un ou l'autre des périmètres (EP / EC).
+
+[ ] La documentation de l'API reflète les versions disponibles.
+
+
+
+
+
+Le ticket HZ6-212 intitulé "Mise en place du versionning d'API" est une User Story technique (Enabler) dont l'objectif est d'introduire un mécanisme de versionnement sur l'API Patrimoine (AEW.JU0.PatrimonialAPI).
+
+Voici l'analyse détaillée en tant que RCE Agent Expert :
+
+1. Le Problème (Contexte)
+Actuellement, l'API ne dispose pas de versionnement. Cela signifie que toute modification (breaking change ou évolution) impacte simultanément l'Espace Partenaire (EP) et l'Espace Client (EC). Cette dépendance forte complique les mises
+en production car les deux frontaux doivent être synchronisés avec les changements de l'API, empêchant des cycles de déploiement indépendants.
+
+2. L'Objectif
+Mettre en place une stratégie de versionnement (ex: /v1/, /v2/) pour :
+
+Isoler les évolutions entre EP et EC.
+
+Permettre à l'Espace Client de consommer une nouvelle version de l'API sans casser l'Espace Partenaire (et inversement).
+
+Sécuriser les MEP en dissociant les cycles de vie des produits.
+
+3. Découpage Technique (Clean Architecture)
+Pour ce ticket, voici les tâches à prévoir selon nos standards :
+
+INFRASTRUCTURE / WEBAPI :
+
+Installation et configuration du package Asp.Versioning.Mvc (compatible .NET 10).
+
+Configuration du ApiVersioning dans le Program.cs (choix de la stratégie : URL segment par défaut, ex: api/v{version:apiVersion}/[controller]).
+
+Configuration de ApiExplorer pour supporter Swagger avec plusieurs versions.
+
+WEBAPI (Controllers) :
+
+Décorer les contrôleurs existants avec [ApiVersion("1.0")].
+
+Mettre à jour les routes pour inclure le segment de version.
+
+S'assurer que les attributs [IncludeInDocuments] fonctionnent toujours pour la génération de la documentation.
+
+DOCUMENTATION (Swagger) :
+
+Adapter la configuration Swagger pour afficher un menu déroulant permettant de choisir la version de l'API (V1, V2, etc.).
+
+TESTS :
+
+Vérifier que les anciens endpoints restent accessibles (si rétrocompatibilité activée).
+
+Tests d'intégration pour valider que le header ou l'URL de version est correctement interprété.
+
+4. Critères d'Acceptation (DoD)
+[ ] Une stratégie est définie (URL segment recommandée pour la clarté).
+
+[ ] EP et EC peuvent cibler des versions différentes.
+
+[ ] La documentation Swagger reflète les versions disponibles.
+
+[ ] Validation technique : dotnet test AEW.JU0.PatrimonialAPI.sln doit passer à 100%.
+
+5. Point d'attention (Gotcha)
+Attention à la configuration de l'Axway API Gateway. Le changement de route (ajout de /v1/) devra être répercuté ou géré par une règle de réécriture au niveau de la Gateway pour ne pas casser les appels actuels en production avant la bascule complète.
+
+Assigné à : Youssef Aqil
+Statut actuel : Ready to Implement
+
+
+
+
+
+
+
+Remplacer la sélection
