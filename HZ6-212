@@ -1,36 +1,371 @@
-J'ia donné à kilo code toute la disucsion voilà sa reponse: J'ai soigneusement analysé l'ensemble des retours et mis à jour le plan d'architecture et d'implémentation dans .kilo/plans/1798023897796-api-versioning-plan.md.
+# HZ6-212 — Implementation Approval
 
-Voici la synthèse technique consolidée des constats, corrections et arbitrages avant d'engager le code :
+I approve the updated implementation plan for HZ6-212 — API Versioning.
 
-1. Synthèse de l'audit et des anomalies identifiées
-Bug critique dans DocInclusionPredicate (Swagger) :
-Dans l'implémentation actuelle, la condition if (versionGroupNames.Contains(docName)) return true; vérifie uniquement si le nom du document demandé est une version connue (v1, v2), sans jamais comparer la version de l'action (apiDesc.GroupName) avec ce document.
-Conséquence directe : Dès qu'un endpoint v2 sera créé, il fuira dans le document v1 et vice-versa.
-Correction ciblée : Comparer explicitement string.Equals(apiDesc.GroupName, docName, StringComparison.OrdinalIgnoreCase).
-Périmètre applicatif incomplet (EP vs EC) :
-L'Espace Partenaire (EP) ne consomme pas uniquement Agent et Advisor : il appelle également des routes de ClientController (ex: portefeuilles, attestations), de ProductController (catalogue SCPI) et de CguController.
-Correction ciblée : Ne pas lier un contrôleur entier à une application, mais qualifier chaque endpoint via [IncludeInDocuments("domaine", "partner", "client-portal")] pour gérer proprement les endpoints partagés.
-Documents Swagger applicatifs non versionnés :
-Les documents partner et client-portal étaient déclarés statiquement en Version = "v1".
-Correction ciblée : Découverte dynamique via IApiVersionDescriptionProvider pour générer partner-{version} et client-portal-{version} avec double filtrage (version d'API ET périmètre applicatif).
-Incompatibilité des scopes OAuth2 :
-DomainScopeDocumentFilter.cs n'était configuré que pour les 6 documents de domaine unitaires Axway. Les nouveaux documents applicatifs composites doivent avoir la liste exacte de leurs scopes sans octroyer de permissions indues.
-Déploiement Backend vs Release Frontend :
-Clarification essentielle : le versionnement REST et l'isolation des contrats OpenAPI découplent à 100% les releases, régénérations TypeScript et déploiements des applications Frontends (EP et EC).
-En revanche, l'API backend PatrimonialAPI reste un artefact applicatif unifié (sauf décision d'infrastructure séparée).
-2. Organisation progressive proposée (P0 / P1 / P2)
-P0 — Correctifs fondamentaux du socle API :
-Correction du DocInclusionPredicate (étanchéité stricte V1 vs V2).
-Génération dynamique des documents applicatifs versionnés (partner-v1, client-portal-v1...).
-Conservation stricte et intacte des 6 documents de domaine Axway (agent, client, advisor, product, document, cgu), de leurs scopes, et des placeholders XL Deploy.
-Mise à jour de DomainScopeDocumentFilter pour les documents applicatifs.
-P1 — Validation, Démonstration et Tests :
-Mise à jour de Swagger UI pour lister dynamiquement les versions disponibles.
-Ajout de tests unitaires xUnit validant l'exclusion mutuelle V1/V2, l'isolation EP/EC et la non-régression Axway.
-Mise à jour du script d'export dotnet swagger tofile dans le .csproj.
-Mise à jour de la documentation technique docs/coding conventions/openapi-http-client-generation.md.
-P2 — Industrialisation CI/CD (Jenkins / Artifactory) :
-Cadrage pour l'intégration d'un outil de breaking change detection (ex. oasdiff) et de publication vers Artifactory dans la chaîne CI/CD Jenkins.
-Le plan d'implémentation complet et détaillé est consultable dans .kilo/plans/1798023897796-api-versioning-plan.md.
+You are authorized to start implementing P0 and P1.
 
-J'attends ta validation explicite avant de démarrer les modifications de code.
+Keep the implementation pragmatic, incremental, maintainable, and aligned with the existing PatrimonialAPI architecture.
+
+Apply the following final requirements.
+
+## 1. API version isolation
+
+- Fix the existing DocInclusionPredicate issue.
+- Ensure strict isolation between API versions using the actual API Explorer metadata.
+- Validate version-specific, multiversion and version-neutral endpoint handling.
+- Reuse the existing Asp.Versioning.Mvc configuration.
+- Preserve all existing V1 routes and contracts.
+- Do not introduce unnecessary changes to Program.cs or existing controllers.
+
+## 2. Application-specific OpenAPI contracts
+
+Generate version-aware application contracts dynamically:
+
+- partner-v1
+- client-portal-v1
+- partner-v2, when applicable
+- client-portal-v2, when applicable
+
+Filter endpoints using both API version and application membership.
+
+Determine endpoint membership from actual frontend usage and existing IncludeInDocuments annotations.
+
+Do not assume that Espace Partenaire only consumes Agent and Advisor domains.
+
+Support shared endpoints without unnecessary duplication.
+
+Do not expose internal endpoints in frontend contracts.
+
+Preserve existing document names when required for backward compatibility.
+
+## 3. API versioning conventions
+
+Maintain URL-based major versioning.
+
+- Backward-compatible changes remain within the current REST major version.
+- Breaking changes require a new major REST version when backward compatibility cannot be preserved.
+- Distinguish REST API versions, OpenAPI contract semantic versions and application release versions.
+
+Do not introduce a new API version for every feature.
+
+Do not move all existing controllers into version-specific folders unnecessarily.
+
+Version HTTP contracts and DTOs without duplicating Application, Domain or Infrastructure layers.
+
+## 4. Axway backward compatibility
+
+Preserve all six existing Axway domain documents:
+
+- agent
+- client
+- advisor
+- product
+- document
+- cgu
+
+Preserve existing internal API documents where applicable.
+
+Maintain existing:
+
+- OAuth2 security definitions.
+- Authorization and token endpoint configuration.
+- Domain scopes.
+- API routes.
+- XL Deploy placeholders.
+- SWAGGER_SERVER_URL.
+- BACKEND_URL.
+- SWAGGER_GEN_ONLY behavior.
+- PathBase handling.
+- Existing Control-M integrations.
+
+Explicitly document how existing Axway domain documents should behave when V2 is introduced.
+
+Do not accidentally mix API versions in existing Axway documents.
+
+Do not change the Axway publication architecture without explicit approval.
+
+Application-specific OpenAPI contracts are intended for frontend consumers and must not automatically become new Axway API definitions.
+
+## 5. OAuth2 scopes and security
+
+Review and update DomainScopeDocumentFilter to support versioned application contracts.
+
+Determine the required scopes from actual endpoint membership and existing authorization policies.
+
+Ensure that:
+
+- Existing domain scopes remain unchanged.
+- Application-specific contracts declare the required scopes.
+- Operation-level security requirements remain consistent.
+- Existing runtime authorization policies remain enforced.
+- No broader permissions are introduced.
+
+Swagger document membership must not be treated as a runtime authorization mechanism.
+
+## 6. Schema compatibility
+
+Review SchemaIdFor and potential schema ID collisions between future versioned DTOs.
+
+Preserve existing schema identifiers and generated TypeScript model names whenever possible.
+
+Avoid unnecessary changes to existing DTOs.
+
+Introduce a version-aware naming convention for future DTOs only when justified.
+
+## 7. Swagger UI and OpenAPI export
+
+Implement dynamic Swagger UI entries based on available API versions and application contracts.
+
+Expected documents include:
+
+- Full API V1.
+- Espace Partenaire V1.
+- Espace Client V1.
+- Future versions when available.
+- Existing Axway domain documents.
+- Existing internal documents where applicable.
+
+Update the existing OpenAPI export mechanism in the .csproj.
+
+Preserve all current domain exports, filenames and existing consumers.
+
+Validate that the generated OpenAPI documents contain the expected paths, schemas, versions and security definitions.
+
+Do not generate misleading or unnecessary empty contracts.
+
+## 8. Frontend compatibility
+
+Review the existing frontend OpenAPI client generation mechanism.
+
+Ensure each frontend can explicitly consume a specific OpenAPI contract version.
+
+Verify:
+
+- OpenAPI paths.
+- Generated TypeScript clients.
+- API base URL configuration.
+- Environment configuration.
+- Axway routing.
+
+Avoid duplicated URL version segments such as /v1/v1/client.
+
+Do not manually modify generated TypeScript clients.
+
+Do not force both frontend applications to migrate simultaneously.
+
+If frontend source code is unavailable, document the required configuration changes and manual validation steps instead of assuming successful frontend validation.
+
+## 9. Unit testing strategy
+
+IMPORTANT: PatrimonialAPI currently uses unit tests only.
+
+There is no existing integration testing infrastructure.
+
+Do not introduce:
+
+- Integration test projects.
+- WebApplicationFactory.
+- TestServer.
+- Testcontainers.
+- Additional integration testing frameworks.
+- New testing infrastructure.
+
+Follow the existing xUnit testing architecture, conventions, libraries and naming standards.
+
+Reuse existing test projects and mocking libraries.
+
+Add or update unit tests covering:
+
+### API version filtering
+
+- V1 documents exclude V2-only endpoints.
+- V2 documents exclude V1-only endpoints.
+- Multiversion endpoint metadata is handled correctly.
+- Version-neutral endpoint metadata follows the defined convention.
+- Unknown document names are handled correctly.
+
+### Application contract filtering
+
+- EP documents include explicitly assigned EP endpoints.
+- EC documents include explicitly assigned EC endpoints.
+- EP-only endpoints are excluded from EC documents.
+- EC-only endpoints are excluded from EP documents.
+- Shared endpoints appear in both application contracts.
+- Application documents exclude endpoints from unrelated API versions.
+- Internal endpoints are excluded from frontend contracts.
+- Missing IncludeInDocuments attributes are handled correctly.
+
+### Swagger configuration
+
+- Version-specific documents are registered correctly.
+- Application-specific documents are registered dynamically.
+- Existing Axway domain documents remain registered.
+- Deprecated version metadata is preserved.
+
+### OAuth2 scopes
+
+- Existing domain scope definitions remain unchanged.
+- Versioned application documents contain the expected scopes.
+- Scope filtering does not introduce broader permissions.
+- Unknown document names are handled according to the existing convention.
+
+### Schema compatibility
+
+- Existing schema IDs remain unchanged.
+- Generic schema IDs remain correctly generated.
+- Future versioned DTO naming does not introduce schema collisions.
+
+Use mocked API Explorer metadata, ApiDescription instances and version descriptions where appropriate.
+
+Do not create artificial production V2 business endpoints solely for testing purposes.
+
+If necessary, use test-only classes or fixtures within the existing unit test project.
+
+Keep the tests focused on observable behavior rather than implementation details.
+
+Avoid making private methods public solely to facilitate unit testing.
+
+## 10. Manual functional validation
+
+Since the project does not currently have integration tests, provide a manual validation checklist covering:
+
+- Swagger UI availability.
+- Existing V1 endpoint availability.
+- Full API V1 document content.
+- Espace Partenaire V1 document content.
+- Espace Client V1 document content.
+- Shared endpoint inclusion.
+- Internal endpoint exclusion.
+- Existing Axway domain documents.
+- OAuth2 scope definitions.
+- Generated OpenAPI files.
+- XL Deploy placeholder preservation.
+- PathBase handling.
+- Frontend client generation compatibility.
+
+Document how simultaneous V1 and V2 HTTP consumption should be validated when a real V2 endpoint becomes available.
+
+Do not claim that actual HTTP routing, Axway publication or end-to-end frontend compatibility has been validated unless the corresponding checks have been performed.
+
+## 11. Technical documentation
+
+Update the existing technical documentation, including:
+
+docs/coding conventions/openapi-http-client-generation.md
+
+Document:
+
+- API versioning strategy.
+- Breaking-change rules.
+- REST API versions versus OpenAPI semantic versions.
+- Application membership conventions.
+- Shared endpoints.
+- Swagger document naming conventions.
+- Versioned controllers and DTO conventions.
+- Frontend contract consumption.
+- OpenAPI export mechanism.
+- Axway compatibility.
+- API deprecation strategy.
+- Manual validation procedure.
+
+Include practical examples explaining how developers should introduce:
+
+- A backward-compatible change.
+- A breaking change requiring V2.
+- An EP-specific endpoint.
+- An EC-specific endpoint.
+- A shared EP/EC endpoint.
+
+Clarify that frontend release independence does not guarantee independent backend deployments because PatrimonialAPI remains a shared deployable application.
+
+Avoid creating redundant documentation when existing documents can be updated.
+
+## 12. Scope limitation
+
+Implement P0 and P1 only.
+
+### P0 — Core implementation
+
+- Correct Swagger version filtering.
+- Generate version-aware application contracts.
+- Implement explicit endpoint membership.
+- Update DomainScopeDocumentFilter.
+- Preserve existing Axway contracts and security configuration.
+
+### P1 — Finalization
+
+- Update Swagger UI.
+- Update OpenAPI export.
+- Add unit tests using the existing xUnit test architecture.
+- Perform available manual validation.
+- Update technical documentation.
+- Validate frontend contract generation where possible.
+
+### P2 — Future industrialization
+
+Do not implement P2 at this stage.
+
+Provide recommendations only for:
+
+- Jenkins breaking-change detection.
+- oasdiff or equivalent tooling.
+- Artifactory contract publication.
+- Immutable contract versioning.
+- Automated frontend contract consumption.
+- API lifecycle monitoring.
+- Future integration testing infrastructure, if justified.
+
+Do not modify Jenkins, Artifactory or XL Deploy infrastructure without explicit approval.
+
+## 13. Implementation quality
+
+Follow AI_RULES.md and the AEW Design Authority REST API playbook.
+
+Respect the existing Clean Architecture.
+
+Reuse existing implementations and project conventions.
+
+Avoid:
+
+- Unnecessary refactoring.
+- Unnecessary abstractions.
+- New dependencies without justification.
+- Unrelated business functionality changes.
+- Breaking changes to existing contracts.
+- Changes to generated TypeScript clients by hand.
+- New integration testing infrastructure.
+
+Run the complete solution build and existing unit test suite after implementation.
+
+Report actual build and test results.
+
+Do not claim successful validation for checks that were not executed.
+
+## 14. Final implementation report
+
+Once implementation is complete, provide a consolidated report containing:
+
+1. Executive summary.
+2. Implemented changes.
+3. List of modified files.
+4. Architectural decisions.
+5. Generated OpenAPI documents.
+6. Added or updated unit tests.
+7. Actual build results.
+8. Actual unit test results.
+9. Backward compatibility assessment.
+10. Axway impact assessment.
+11. OAuth2 scope impact assessment.
+12. Frontend impact assessment.
+13. Manual validation results and remaining checks.
+14. Risks and limitations.
+15. Jira acceptance criteria coverage matrix.
+16. Recommendations for P2.
+
+Update the existing implementation plan:
+
+.kilo/plans/1798023897796-api-versioning-plan.md
+
+Clearly distinguish completed work, validated behavior, assumptions and pending external validations.
+
+You may now start implementing P0 and P1.
