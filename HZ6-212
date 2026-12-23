@@ -1,4 +1,4 @@
-https://aewdatamanagementit.atlassian.net/jira/browse/HZ6-212
+Voilà le itcket : https://aewdatamanagementit.atlassian.net/jira/browse/HZ6-212
 
 Mise en place du versionning d'API
 
@@ -87,10 +87,143 @@ Attention à la configuration de l'Axway API Gateway. Le changement de route (aj
 Assigné à : Youssef Aqil
 Statut actuel : Ready to Implement
 
+et voilà la solution porposer par KILO code:
+
+Voici l'analyse de la problématique et la proposition de solution pour le ticket HZ6-212 :
+
+1. Contexte et Problématique
+Le besoin métier : L'API sert à la fois l'Espace Partenaire (EP / Agent) et l'Espace Client (EC). Actuellement, si une modification est apportée pour l'un des deux périmètres, elle risque d'impacter l'autre ou de contraindre des déploiements synchronisés des deux frontends.
+L'état actuel du code :
+Le package Asp.Versioning.Mvc est déjà installé et configuré dans Program.cs avec une stratégie d'URL segment (/v1/...) et ApiVersion(1, 0).
+Tous les contrôleurs (AgentController, ClientController, AdvisorController, etc.) ont actuellement [ApiVersion("1.0")] et la route v{version:apiVersion}/[controller].
+Swagger génère déjà plusieurs documents : le document complet v1 ainsi que des documents découpés par domaine (agent, client, advisor, etc.) via l'attribut [IncludeInDocuments].
+2. Comment fonctionne le versionnement côté .NET (Asp.Versioning)
+Le mécanisme repose sur deux dimensions :
+
+Par Contrôleur ou par Action :
+Un contrôleur ou une méthode peut déclarer supporter plusieurs versions ([ApiVersion("1.0")], [ApiVersion("2.0")]).
+On peut soit dupliquer un endpoint dans le même contrôleur avec [MapToApiVersion("2.0")], soit créer un contrôleur dédié (ex. ClientV2Controller ou dans un namespace Controllers.V2) lorsque les changements sont majeurs.
+Par Périmètre Métier (EP vs EC) :
+Espace Partenaire (EP) consomme principalement les routes Agent, Advisor, etc.
+Espace Client (EC) consomme principalement les routes Client, Document, CGU, etc.
+Grâce au versionnement par segment d'URL (/v1/... vs /v2/...), le frontend EP peut rester sur les routes /v1/agent/... pendant que le frontend EC migre et appelle /v2/client/... (ou inversement), sans aucune interdépendance.
+3. Les axes d'implémentation pour HZ6-212
+Pour répondre exactement aux critères d'acceptation du ticket, la mise en œuvre comprend :
+
+A. Architecture du code pour les futures versions
+Standardiser la structure de dossiers :
+Soit par namespace/dossier : src/WebApi/Controllers/V1/ et src/WebApi/Controllers/V2/ (recommandé pour une séparation nette Clean Architecture).
+Soit par annotation [MapToApiVersion("2.0")] sur des actions spécifiques si l'évolution est ciblée.
+B. Stratégie de rétrocompatibilité
+Les endpoints existants restent en v1.0.
+Les nouvelles routes ou évolutions cassantes (breaking changes) pour EP ou EC sont créées sous v2.0 (ou v1.1).
+Les endpoints inchangés peuvent être déclarés multi-versions (ex. [ApiVersion("1.0"), ApiVersion("2.0")]) pour éviter de dupliquer du code inutilement.
+C. Swagger et Documentation multi-versions
+Adapter ConfigureSwaggerOptions pour que l'interface Swagger génère dynamiquement la sélection des versions complètes (v1, v2, etc.) via IApiVersionDescriptionProvider.
+Mettre à jour la génération des contrats TypeScript/OpenAPI pour que chaque application cliente (EP / EC) génère son client HTTP ciblant sa version spécifique.
+Prochaine étape
+Si cette approche te convient ou si tu as des contraintes particulières à prendre en compte (ex: choix entre versionnement strict par dossier Controllers/V2/ ou par attributs sur les mêmes contrôleurs, besoin d'un exemple concret sur un endpoint pilote), dis-moi ce que tu préfères privilégier avant de démarrer l'implémentation.
+
+C'est exactement le cœur du problème : le versionnement n'a de valeur que si les deux applications frontales (Espace Partenaire et Espace Client) peuvent évoluer, consommer et être déployées de manière 100% autonome sans se bloquer mutuellement.
+
+Voici l'analyse complète de l'architecture cible, de la règle de versioning (Majeur vs Mineur) jusqu'à la chaîne de détection et régénération pour chaque front.
+
+1. Pourquoi le modèle actuel couple les deux fronts ?
+Aujourd'hui :
+
+L'API exporte un seul fichier global : swagger.json (qui contient tous les endpoints : Agent, Advisor, Client, Product, etc.).
+Le frontend génère ses clients TypeScript à partir de ce fichier unique via npm run generate:api.
+Conséquence : Si on modifie une route pour l'Espace Partenaire (ex: changement d'un DTO), le swagger.json global change. L'Espace Client, s'il régénère ou vérifie son contrat, peut voir des changements non sollicités ou casser en compilation, créant un couplage fort lors des déploiements.
+2. Version Majeure vs Version Mineure : quand incrémente-t-on quoi ?
+En suivant les principes REST / SemVer :
+
+Type de changement	Exemple concret	Type de version	Impact & Action
+Non-breaking (rétrocompatible)	Ajout d'une propriété optionnelle dans un DTO, ajout d'une nouvelle route (ex. GET /v1/agent/stats)	Mineure (ou in-place v1)	Aucun changement de version d'URL requis. Les anciens fronts continuent de fonctionner sans rien toucher. Le front concerné régénère son client pour profiter du nouveau champ s'il en a besoin.
+Breaking (cassant pour EP uniquement)	Suppression d'un champ, renommage d'un paramètre, refonte d'un DTO dans AgentController	Majeure sur le périmètre EP (v2)	L'API propose /v1/agent/... (pour l'ancien front) ET /v2/agent/... (pour le nouveau). L'Espace Client reste sur /v1/client/... sans être affecté.
+Breaking (cassant pour EC uniquement)	Refonte des endpoints de souscription ou de portefeuilles clients dans ClientController	Majeure sur le périmètre EC (v2)	/v2/client/... est créé. L'Espace Partenaire continue d'appeler /v1/agent/... en production sans aucun risque.
+Principe clé : Une application front ne monte en version d'URL (v1 → v2) que si le contrat qu'elle consomme a un breaking change. Tant qu'il n'y a pas de breaking change, l'URL reste la même.
+
+3. Comment les fronts détectent et ciblent leur propre version ?
+Pour que chaque front soit autonome, la solution repose sur 3 mécanismes :
+
+A. Spécifications OpenAPI dédiées par application (ou par domaine)
+Plutôt que d'avoir un unique swagger.json monolithique qui mélange tout :
+
+L'API génère des documents Swagger ciblés :
+swagger-partner.json (ou par domaine : agent, advisor)
+swagger-client.json (pour l'Espace Client : client, document, cgu)
+Chaque projet front (rce_agent_extranet vs espace_client) ne pointe que sur sa propre spec lors de son npm run generate:api :
+# Côté Espace Partenaire :
+npm run generate:api -- --input ../patrimonial_api/src/WebApi/swagger-partner.json
+
+# Côté Espace Client :
+npm run generate:api -- --input ../patrimonial_api/src/WebApi/swagger-client.json
+Bénéfice : Si on modifie l'API de l'Espace Partenaire, seul swagger-partner.json est modifié. Le front Espace Client ne subit strictement aucune modification de code.
+B. Négociation et ciblage de la version dans le Front
+Dans chaque application front :
+
+Le client HTTP Angular pointe sur une base d'URL versionnée configurée dans son environnement :
+// Dans rce_agent_extranet (Espace Partenaire)
+export const environment = {
+  apiUrl: 'https://api.aew.com/api/v1' // ou v2 quand EP fait sa bascule
+};
+Lors d'une release API avec une v2 pour l'Espace Partenaire :
+L'API déploie en supportant v1 ET v2 simultanément.
+L'Espace Partenaire peut être testé et déployé sur v2 à son propre rythme.
+L'Espace Client reste configuré sur v1.
+C. Détection automatique au runtime (En-têtes HTTP de versioning)
+Asp.Versioning fournit l'option ReportApiVersions = true (déjà activée dans Program.cs).
+
+À chaque requête HTTP, l'API renvoie des headers standards :
+api-supported-versions: 1.0, 2.0
+api-deprecated-versions: 1.0
+Dans chaque application front, un HTTP Interceptor peut inspecter ces en-têtes :
+Si la version consommée par le front apparaît dans api-deprecated-versions, un log télémétrique ou une alerte console est levée (sans bloquer l'utilisateur).
+Les équipes produit et tech savent exactement quelles versions sont encore appelées en production avant de décommissionner une ancienne v1.
+4. Résumé du workflow opérationnel
+[Développeur API]
+       │
+       ├─ Évolution non-cassante EP ──► Ajout dans v1 ──► Seul EP régénère si besoin
+       │
+       └─ Évolution cassante EP ──────► Création endpoint v2 (ex: /v2/agent)
+                                         │
+                   ┌─────────────────────┴─────────────────────┐
+                   ▼                                           ▼
+         [Espace Partenaire]                           [Espace Client]
+   - Pointe sur swagger-partner.json            - Pointe sur swagger-client.json
+   - Migre ses appels vers /v2/agent            - Inchangé : continue d'appeler /v1
+   - Déploiement EP indépendant                 - Aucun test ni redéploiement requis
+Cette architecture répond directement aux 4 critères d'acceptation du ticket HZ6-212 : isolation totale des builds/déploiements, clarté dans la documentation Swagger, et absence d'impact croisé entre EP et EC.
+
+La solution retenue et les étapes par lesquelles nous allons commencer se structurent ainsi :
+
+1. La Solution en synthèse
+Isolation par contrat OpenAPI dédié :
+Au lieu d'un seul fichier swagger.json qui mélange tous les domaines, l'API génère des documents Swagger ciblés :
+Un contrat pour l'Espace Partenaire (regroupant les domaines agent, advisor).
+Un contrat pour l'Espace Client (regroupant les domaines client, document, cgu).
+Chaque frontend ne régénère son code TypeScript que sur son propre contrat OpenAPI. Une modification côté Partenaire n'affecte donc jamais le contrat du Client.
+Règle de gestion des versions :
+Évolution non-cassante (Mineure / Rétrocompatible) : ajout d'une propriété optionnelle ou d'un nouvel endpoint. Elle est ajoutée directement dans la version courante (v1). Les deux fronts continuent de fonctionner sans modification obligatoire.
+Évolution cassante (Majeure / Breaking change) : modification ou suppression d'un champ existant. Elle est introduite sous une nouvelle version d'URL (ex. v2) uniquement sur le contrôleur / l'endpoint concerné.
+L'application qui n'a pas besoin de cette rupture reste sur v1.
+Indépendance des déploiements front :
+L'API supporte simultanément v1 et v2.
+Chaque front configure sa version cible via son environment.ts (apiUrl: '.../api/v1' ou .../api/v2').
+L'en-tête de réponse api-supported-versions / api-deprecated-versions permet aux frontends de surveiller l'état des versions supportées sans bloquer les utilisateurs.
+2. Par quoi on commence (Ordre des étapes)
+Le plan complet a été enregistré dans .kilo/plans/1798023897796-api-versioning-plan.md. Voici les premières actions :
+
+Étape 1 — Configuration Swagger pour les contrats EP et EC :
+Mettre à jour SwaggerConfiguration.cs pour définir deux nouveaux documents distincts (partner et client-app ou versionnés partner-v1, client-v1).
+Associer les filtres d'inclusion (DocInclusionPredicate) aux attributs existants [IncludeInDocuments].
+Étape 2 — Validation du cycle multi-version dans les contrôleurs :
+Standardiser la convention pour déclarer une v2 (ex: annoter une méthode avec [MapToApiVersion("2.0")] ou créer un contrôleur ciblé).
+Vérifier que la génération OpenAPI exporte correctement les endpoints selon la version demandée.
+Étape 3 — Export et automatisation du build :
+Adapter la cible MSBuild / script d'export OpenAPI (dotnet swagger tofile) pour pouvoir générer les specs ciblées pour les deux applications clientes.
+Étape 4 — Guide d'intégration Frontend & Tests :
+Documenter la configuration dans les applications clientes (generate:api ciblé et variable d'environnement apiUrl).
+Ajouter les tests xUnit vérifiant la configuration de l'API Versioning.
 
 
-
-
-
-
-Remplacer la sélection
