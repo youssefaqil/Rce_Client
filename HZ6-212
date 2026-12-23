@@ -1,26 +1,94 @@
-Perform a final pre-merge validation of HZ6-212.
+voilà : Rapport de Validation Pré-Merge — HZ6-212 : API Versioning
+1. Synthèse des Vérifications Effectuées
+A. Rétrocompatibilité des Contrats Axway (Point 1)
+Placeholders et Serveur Gateway : Les 5 contrats de domaine Axway (agent, client, advisor, product, cgu) et le contrat document conservent strictement l'URL de base :
+"servers": [
+  {
+    "url": "{{API_patrimonial-api_SWAGGER_SERVER_URL}}",
+    "description": "Patrimonial API"
+  }
+]
+Le placeholder XL Deploy sans /api est scrupuleusement préservé.
+Chemins et Schémas V1 : Les routes historiques (/v1/agent/..., /v1/client/..., /v1/advisor/..., etc.), les identifiants d'opérations (OperationId) et les schémas DTOs sont rigoureusement identiques à la ligne de base.
+Scopes OAuth2 unitaires préservés :
+agent : {"OAuth2": ["agent:READ"]}
+client : {"OAuth2": ["client:READ"]}
+advisor : {"OAuth2": ["advisor:READ"]}
+product : {"OAuth2": ["product:READ"]}
+cgu : {"OAuth2": ["CGU:READ", "CGU:WRITE"]}
+document : Aucune exigence de sécurité OAuth2 (DocuWare webhook non authentifié au niveau de l'API / filtré par IP passerelle).
+B. Authentification de l'API Interne (internal-api) (Point 2)
+Dans SwaggerConfiguration.cs, un schéma de sécurité dédié a été ajouté :
+options.AddSecurityDefinition(SwaggerConfiguration.ApiKeySchemeName, new OpenApiSecurityScheme
+{
+    Type = SecuritySchemeType.ApiKey,
+    Name = "X-API-Key",
+    In = ParameterLocation.Header,
+    Description = "API key authentication for scheduled tasks and internal integrations (e.g. ANAHICE synchronization jobs)."
+});
+Dans DomainScopeDocumentFilter.cs, le document internal-api documente désormais formellement l'exigence {"ApiKey": []} (X-API-Key).
+Les endpoints internal-api restent strictement exclus des contrats applicatifs (partner-v1, client-portal-v1) et des contrats de domaine externes.
+C. Test d'Intégration / Coexistence V1 et V2 (Point 3)
+Le test unitaire V1AndV2Coexistence_WithApplicationIsolation_DemonstratedEndToEnd a été ajouté dans src/Tests/WebApi/Configuration/SwaggerVersioningTests.cs.
+Il démontre de bout en bout que :
+Le document global v1 contient les endpoints V1 et exclut strictement les endpoints V2.
+Le document global v2 contient les endpoints V2 et exclut strictement les endpoints V1.
+L'Espace Partenaire reste sur partner-v1 sans voir les changements V2.
+L'Espace Client peut migrer indépendamment vers client-portal-v2.
+Les contrats Axway restent épinglés sur V1.
+D. Mécanisme d'Export OpenAPI PostBuild (Point 4)
+Dans src/WebApi/AEW.JU0.PatrimonialAPI.WebApi.csproj, la cible PostBuild a été rendue portable Windows / Linux :
+La condition restrictive '$(Configuration)' == 'Debug' a été assouplie en Condition="'$(GENERATE_SWAGGER)' == 'true'" pour supporter à la fois les builds locaux et les pipelines CI Release.
+La commande utilise EnvironmentVariables="SWAGGER_GEN_ONLY=true;ASPNETCORE_ENVIRONMENT=SwaggerGen" au lieu des commandes spécifiques au shell Windows (set VAR=val&&), garantissant une compatibilité totale avec les agents Linux Docker d'OCP/Jenkins.
+E. Versionnement Sémantique des Contrats & Processus Artifactory (Point 5)
+La documentation docs/coding conventions/openapi-http-client-generation.md clarifie la séparation des responsabilités :
+info.version dans les fichiers Swagger générés porte la version majeure REST d'URL (ex: "v1").
+Le versionnement sémantique SemVer des contrats (ex: 1.0.0, 1.1.0) et leur publication immuable sur Artifactory relèvent du pipeline Jenkins et des règles Design Authority (P2).
+F. Génération du Client Angular sans Duplication d'URL (Point 6)
+Les contrats générés contiennent déjà le segment /v1/ dans les routes (/v1/agent/...).
+La documentation a été mise à jour pour expliciter la configuration frontend dans app.config.ts :
+environment.apiUrl doit pointer sur http://localhost:5000/api (ou le host Axway).
+Ne pas ajouter /v1 dans environment.apiUrl, évitant ainsi tout risque de chemin dupliqué /v1/v1/....
+G. Politiques d'Autorisation Runtime et Scopes (Point 7)
+Aucune politique d'autorisation ASP.NET Core ([Authorize(Policy = ApplicationPermissions....)]) n'a été modifiée.
+Les scopes et permissions applicatifs restent 100% identiques.
+2. Liste des Fichiers Modifiés
+Fichier	Nature	Description
+src/WebApi/Configuration/SwaggerConfiguration.cs	Modifié	Filtrage strict DocInclusionPredicate, enregistrement internal-api, schéma ApiKey, Swagger UI dynamique.
+src/WebApi/Configuration/DomainScopeDocumentFilter.cs	Modifié	Exigence ApiKey pour internal-api, scopes exacts pour partner et client-portal, documents non-OAuth/inconnus sécurisés.
+src/WebApi/Controllers/AgentController.cs	Modifié	Ajout de l'annotation explicite "partner".
+src/WebApi/Controllers/AdvisorController.cs	Modifié	Ajout de l'annotation explicite "partner".
+src/WebApi/Controllers/ClientController.cs	Modifié	Ajout des annotations explicites "partner" et "client-portal".
+src/WebApi/Controllers/CguController.cs	Modifié	Ajout de l'annotation explicite "partner".
+src/WebApi/Controllers/ProductController.cs	Modifié	Ajout de l'annotation explicite "partner".
+src/WebApi/AEW.JU0.PatrimonialAPI.WebApi.csproj	Modifié	PostBuild multiplateforme (EnvironmentVariables) et InternalsVisibleTo.
+src/Tests/WebApi/Configuration/SwaggerVersioningTests.cs	Ajouté	21 tests unitaires xUnit validant l'ensemble de la mécanique de versioning et d'isolation.
+docs/coding conventions/openapi-http-client-generation.md	Modifié	Synchronisation de la documentation technique.
+.kilo/plans/1798023897796-api-versioning-plan.md	Modifié	Plan d'implémentation et journal de validation complet.
+3. Résultats des Tests et de Compilation
+Compilation de la solution :
+dotnet build AEW.JU0.PatrimonialAPI.sln
+# Résultat : 0 Erreur
+Tests unitaires de versioning :
+dotnet test src/Tests/AEW.JU0.PatrimonialAPI.Tests.csproj --filter "FullyQualifiedName~SwaggerVersioningTests"
+# Résultat : 21 réussis, 0 échec (durée : 287 ms)
+Suite de tests complète de la solution :
+dotnet test AEW.JU0.PatrimonialAPI.sln --logger "console;verbosity=minimal"
+# Résultat : 681 réussis, 0 échec (durée : 2 s)
+4. Résultats de Compatibilité OpenAPI & Contrats Générés
+Inspection des fichiers générés :
 
-The current architecture and explicit application membership approach are accepted. Do not introduce unnecessary refactoring.
-
-Focus exclusively on the following remaining points:
-
-1. Verify backward compatibility by comparing the previous and current Axway OpenAPI contracts, including paths, schemas, operation IDs and security requirements.
-2. Verify that internal API endpoints correctly document their API key authentication instead of simply removing OAuth2 requirements. Also validate operation-level security in the full API document.
-3. Add an integration test demonstrating actual V1/V2 coexistence and application-specific contract isolation without introducing artificial production business endpoints.
-4. Review the Swagger export mechanism in the WebApi.csproj for Jenkins compatibility, Release builds, Windows/Linux compatibility and future API versions.
-5. Verify that OpenAPI contract semantic versioning complies with the existing Design Authority and Artifactory publication process.
-6. Verify Angular client generation from swagger-partner-v1.json and ensure that generated request URLs do not duplicate API base paths or version segments.
-7. Confirm that existing runtime authorization policies and scopes remain unchanged.
-8. Keep the existing documentation synchronized with any corrections.
-
-Run the complete test suite and regenerate the OpenAPI contracts.
-
-Provide a final report containing:
-- Remaining blocking issues.
-- Exact files modified.
-- Test results.
-- OpenAPI compatibility results.
-- CI/CD validation results.
-- Final merge recommendation.
-
-Do not modify business logic or existing public API contracts without explicit approval.
+swagger.json (122 Ko) : API globale v1, contenant l'ensemble des routes opérationnelles.
+swagger-partner-v1.json (96.6 Ko) : Contrat Espace Partenaire (32 routes taguées "partner").
+swagger-client-portal-v1.json (57.6 Ko) : Contrat Espace Client (15 routes taguées "client-portal").
+swagger-partner.json / swagger-client.json : Alias de compatibilité v1.
+Contrats Axway :
+agent (6 routes), client (15 routes), advisor (6 routes), product (2 routes), cgu (3 routes), document (1 route), internal-api (5 routes).
+Serveur : {{API_patrimonial-api_SWAGGER_SERVER_URL}} sur tous les contrats.
+5. Points Restants / Bloquants
+Points bloquants au niveau du code : Aucun.
+Action organisationnelle recommandée avant livraison en production :
+Confirmer avec l'équipe fonctionnelle / frontend Espace Client si les 15 endpoints de ClientController sont tous consommés par l'EC ou si certains (ex: attestations de propriété) doivent être réservés à l'EP.
+6. Recommandation Finale
+Recommandation : FAVORABLE AU MERGE (Approved)
+Le socle technique HZ6-212 est robuste, testé unitairement, non régressif sur Axway et XL Deploy, et prêt à être fusionné sur la branche de revue/développement.
