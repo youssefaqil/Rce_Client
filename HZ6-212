@@ -1,2651 +1,362 @@
-voilà ce que kilo code à changer: 
-using System;
+# HZ6-212 — Final Code Review and Targeted Corrections
 
+The initial P0/P1 implementation has been reviewed.
 
+The overall architecture is approved, but several issues must be corrected before the Pull Request can be merged.
 
-using System.Collections.Generic;
+Do not restart the implementation. Apply targeted corrections to the existing code.
 
+Follow AI_RULES.md, the PatrimonialAPI documentation, the AEW Design Authority REST API playbook, and existing repository conventions.
 
+## 1. Fix explicit application membership — P0
 
-using System.Linq;
+The current implementation still implicitly assigns endpoints to applications based on domain tags.
 
+For example, partner documents include agent, advisor or partner tags, while client-portal documents include client, document, cgu or client-portal tags.
 
+This contradicts the approved explicit application membership strategy.
 
-using System.Reflection;
-
-
-
-using AEW.JU0.PatrimonialAPI.WebApi.Attributes;
-
-
-
-using AEW.JU0.PatrimonialAPI.WebApi.Configuration;
-
-
-
-using Asp.Versioning;
-
-
-
-using Asp.Versioning.ApiExplorer;
-
-
-
-using FluentAssertions;
-
-
-
-using Microsoft.AspNetCore.Mvc.Abstractions;
-
-
-
-using Microsoft.AspNetCore.Mvc.ApiExplorer;
-
-
-
-using Microsoft.AspNetCore.Mvc.Controllers;
-
-
-
-using Microsoft.Extensions.Options;
-
-
-
-using Microsoft.OpenApi;
-
-
-
-using Moq;
-
-
-
-using Swashbuckle.AspNetCore.SwaggerGen;
-
-
-
-using Xunit;
-
-
-
-
-
-
-
-namespace AEW.JU0.PatrimonialAPI.Tests.WebApi.Configuration;
-
-
-
-
-
-
-
-public sealed class SwaggerVersioningTests
-
-
-
-{
-
-
-
-    private class DummyController
-
-
-
-    {
-
-
-
-        [IncludeInDocuments("agent")]
-
-
-
-        public void AgentEndpoint() { }
-
-
-
-
-
-
-
-        [IncludeInDocuments("client")]
-
-
-
-        public void ClientEndpoint() { }
-
-
-
-
-
-
-
-        [IncludeInDocuments("agent", "client", "partner", "client-portal")]
-
-
-
-        public void SharedEndpoint() { }
-
-
-
-
-
-
-
-        [IncludeInDocuments("internal-api")]
-
-
-
-        public void InternalEndpoint() { }
-
-
-
-
-
-
-
-        public void UntaggedEndpoint() { }
-
-
-
-    }
-
-
-
-
-
-
-
-    private static DocumentFilterContext CreateDocumentFilterContext(string docName)
-
-
-
-    {
-
-
-
-        var schemaRepo = new SchemaRepository(docName);
-
-
-
-        return new DocumentFilterContext([], null, schemaRepo);
-
-
-
-    }
-
-
-
-
-
-
-
-    private static ApiDescription CreateApiDescription(string actionName, string groupName)
-
-
-
-    {
-
-
-
-        var methodInfo = typeof(DummyController).GetMethod(actionName);
-
-
-
-        var descriptor = new ControllerActionDescriptor
-
-
-
-        {
-
-
-
-            ActionName = actionName,
-
-
-
-            ControllerName = "Dummy",
-
-
-
-            MethodInfo = methodInfo!
-
-
-
-        };
-
-
-
-
-
-
-
-        return new ApiDescription
-
-
-
-        {
-
-
-
-            ActionDescriptor = descriptor,
-
-
-
-            GroupName = groupName,
-
-
-
-            RelativePath = $"v{groupName}/dummy/{actionName}"
-
-
-
-        };
-
-
-
-    }
-
-
-
-
-
-
-
-    private static ConfigureSwaggerOptions CreateConfigureSwaggerOptions(params (string groupName, bool isDeprecated)[] versions)
-
-
-
-    {
-
-
-
-        var providerMock = new Mock<IApiVersionDescriptionProvider>();
-
-
-
-        var list = new List<ApiVersionDescription>();
-
-
-
-
-
-
-
-        foreach (var (groupName, isDeprecated) in versions)
-
-
-
-        {
-
-
-
-            var major = int.Parse(groupName.TrimStart('v'));
-
-
-
-            list.Add(new ApiVersionDescription(new ApiVersion(major, 0), groupName, isDeprecated));
-
-
-
-        }
-
-
-
-
-
-
-
-        providerMock.Setup(p => p.ApiVersionDescriptions).Returns(list);
-
-
-
-        return new ConfigureSwaggerOptions(providerMock.Object);
-
-
-
-    }
-
-
-
-
-
-
-
-    [Fact]
-
-
-
-    public void Configure_RegistersDynamicGlobalAndApplicationDocs_ForDiscoveredVersions()
-
-
-
-    {
-
-
-
-        // Arrange
-
-
-
-        var configurator = CreateConfigureSwaggerOptions(("v1", false), ("v2", false));
-
-
-
-        var options = new SwaggerGenOptions();
-
-
-
-
-
-
-
-        // Act
-
-
-
-        configurator.Configure(options);
-
-
-
-
-
-
-
-        // Assert
-
-
-
-        options.SwaggerGeneratorOptions.SwaggerDocs.Should().ContainKey("v1");
-
-
-
-        options.SwaggerGeneratorOptions.SwaggerDocs.Should().ContainKey("v2");
-
-
-
-        options.SwaggerGeneratorOptions.SwaggerDocs.Should().ContainKey("partner-v1");
-
-
-
-        options.SwaggerGeneratorOptions.SwaggerDocs.Should().ContainKey("partner-v2");
-
-
-
-        options.SwaggerGeneratorOptions.SwaggerDocs.Should().ContainKey("client-portal-v1");
-
-
-
-        options.SwaggerGeneratorOptions.SwaggerDocs.Should().ContainKey("client-portal-v2");
-
-
-
-        options.SwaggerGeneratorOptions.SwaggerDocs.Should().ContainKey("partner");
-
-
-
-        options.SwaggerGeneratorOptions.SwaggerDocs.Should().ContainKey("client-portal");
-
-
-
-
-
-
-
-        // Axway domain documents preserved
-
-
-
-        options.SwaggerGeneratorOptions.SwaggerDocs.Should().ContainKey("agent");
-
-
-
-        options.SwaggerGeneratorOptions.SwaggerDocs.Should().ContainKey("client");
-
-
-
-        options.SwaggerGeneratorOptions.SwaggerDocs.Should().ContainKey("advisor");
-
-
-
-        options.SwaggerGeneratorOptions.SwaggerDocs.Should().ContainKey("product");
-
-
-
-        options.SwaggerGeneratorOptions.SwaggerDocs.Should().ContainKey("document");
-
-
-
-        options.SwaggerGeneratorOptions.SwaggerDocs.Should().ContainKey("cgu");
-
-
-
-    }
-
-
-
-
-
-
-
-    [Fact]
-
-
-
-    public void DocInclusionPredicate_WhenFullVersionDoc_IncludesOnlyMatchingVersionEndpoints()
-
-
-
-    {
-
-
-
-        // Arrange
-
-
-
-        var configurator = CreateConfigureSwaggerOptions(("v1", false), ("v2", false));
-
-
-
-        var options = new SwaggerGenOptions();
-
-
-
-        configurator.Configure(options);
-
-
-
-        var predicate = options.SwaggerGeneratorOptions.DocInclusionPredicate;
-
-
-
-
-
-
-
-        var v1Desc = CreateApiDescription(nameof(DummyController.AgentEndpoint), "v1");
-
-
-
-        var v2Desc = CreateApiDescription(nameof(DummyController.AgentEndpoint), "v2");
-
-
-
-
-
-
-
-        // Act & Assert
-
-
-
-        predicate("v1", v1Desc).Should().BeTrue();
-
-
-
-        predicate("v1", v2Desc).Should().BeFalse("V1 document must exclude V2 endpoints");
-
-
-
-        predicate("v2", v2Desc).Should().BeTrue();
-
-
-
-        predicate("v2", v1Desc).Should().BeFalse("V2 document must exclude V1 endpoints");
-
-
-
-    }
-
-
-
-
-
-
-
-    [Fact]
-
-
-
-    public void DocInclusionPredicate_ApplicationContracts_IsolateEPAndEC()
-
-
-
-    {
-
-
-
-        // Arrange
-
-
-
-        var configurator = CreateConfigureSwaggerOptions(("v1", false), ("v2", false));
-
-
-
-        var options = new SwaggerGenOptions();
-
-
-
-        configurator.Configure(options);
-
-
-
-        var predicate = options.SwaggerGeneratorOptions.DocInclusionPredicate;
-
-
-
-
-
-
-
-        var epV1 = CreateApiDescription(nameof(DummyController.AgentEndpoint), "v1");
-
-
-
-        var ecV1 = CreateApiDescription(nameof(DummyController.ClientEndpoint), "v1");
-
-
-
-        var sharedV1 = CreateApiDescription(nameof(DummyController.SharedEndpoint), "v1");
-
-
-
-        var sharedV2 = CreateApiDescription(nameof(DummyController.SharedEndpoint), "v2");
-
-
-
-        var internalV1 = CreateApiDescription(nameof(DummyController.InternalEndpoint), "v1");
-
-
-
-
-
-
-
-        // Assert - Espace Partenaire (partner-v1)
-
-
-
-        predicate("partner-v1", epV1).Should().BeTrue();
-
-
-
-        predicate("partner-v1", ecV1).Should().BeFalse("Partner document must exclude Client-only endpoints");
-
-
-
-        predicate("partner-v1", sharedV1).Should().BeTrue("Shared endpoints must be included in partner contract");
-
-
-
-        predicate("partner-v1", sharedV2).Should().BeFalse("partner-v1 must not include v2 endpoints");
-
-
-
-        predicate("partner-v1", internalV1).Should().BeFalse("Internal endpoints must never be exposed in partner contract");
-
-
-
-
-
-
-
-        // Assert - Espace Client (client-portal-v1)
-
-
-
-        predicate("client-portal-v1", ecV1).Should().BeTrue();
-
-
-
-        predicate("client-portal-v1", epV1).Should().BeFalse("Client portal document must exclude Agent-only endpoints");
-
-
-
-        predicate("client-portal-v1", sharedV1).Should().BeTrue("Shared endpoints must be included in client portal contract");
-
-
-
-        predicate("client-portal-v1", sharedV2).Should().BeFalse("client-portal-v1 must not include v2 endpoints");
-
-
-
-        predicate("client-portal-v1", internalV1).Should().BeFalse("Internal endpoints must never be exposed in client portal contract");
-
-
-
-    }
-
-
-
-
-
-
-
-    [Fact]
-
-
-
-    public void DocInclusionPredicate_DomainDocs_PreserveAxwayV1Endpoints()
-
-
-
-    {
-
-
-
-        // Arrange
-
-
-
-        var configurator = CreateConfigureSwaggerOptions(("v1", false), ("v2", false));
-
-
-
-        var options = new SwaggerGenOptions();
-
-
-
-        configurator.Configure(options);
-
-
-
-        var predicate = options.SwaggerGeneratorOptions.DocInclusionPredicate;
-
-
-
-
-
-
-
-        var agentV1 = CreateApiDescription(nameof(DummyController.AgentEndpoint), "v1");
-
-
-
-        var agentV2 = CreateApiDescription(nameof(DummyController.AgentEndpoint), "v2");
-
-
-
-        var clientV1 = CreateApiDescription(nameof(DummyController.ClientEndpoint), "v1");
-
-
-
-
-
-
-
-        // Assert
-
-
-
-        predicate("agent", agentV1).Should().BeTrue();
-
-
-
-        predicate("agent", agentV2).Should().BeFalse("Existing Axway domain docs should only bind to v1");
-
-
-
-        predicate("agent", clientV1).Should().BeFalse();
-
-
-
-        predicate("client", clientV1).Should().BeTrue();
-
-
-
-    }
-
-
-
-
-
-
-
-    [Theory]
-
-
-
-    [InlineData("agent", new[] { "agent:READ" })]
-
-
-
-    [InlineData("client", new[] { "client:READ" })]
-
-
-
-    [InlineData("advisor", new[] { "advisor:READ" })]
-
-
-
-    [InlineData("product", new[] { "product:READ" })]
-
-
-
-    [InlineData("cgu", new[] { "CGU:READ", "CGU:WRITE" })]
-
-
-
-    public void DomainScopeDocumentFilter_AppliesExactDomainScopes_ForAxwayDocuments(string docName, string[] expectedScopes)
-
-
-
-    {
-
-
-
-        // Arrange
-
-
-
-        var filter = new DomainScopeDocumentFilter();
-
-
-
-        var swaggerDoc = new OpenApiDocument();
-
-
-
-        var context = CreateDocumentFilterContext(docName);
-
-
-
-
-
-
-
-        // Act
-
-
-
-        filter.Apply(swaggerDoc, context);
-
-
-
-
-
-
-
-        // Assert
-
-
-
-        swaggerDoc.Security.Should().NotBeNullOrEmpty();
-
-
-
-        var requirement = swaggerDoc.Security[0];
-
-
-
-        requirement.Values.Should().ContainSingle();
-
-
-
-        requirement.Values.First().Should().BeEquivalentTo(expectedScopes);
-
-
-
-    }
-
-
-
-
-
-
-
-    [Theory]
-
-
-
-    [InlineData("partner-v1")]
-
-
-
-    [InlineData("partner-v2")]
-
-
-
-    [InlineData("partner")]
-
-
-
-    public void DomainScopeDocumentFilter_AppliesPartnerScopes_ForPartnerDocuments(string docName)
-
-
-
-    {
-
-
-
-        // Arrange
-
-
-
-        var filter = new DomainScopeDocumentFilter();
-
-
-
-        var swaggerDoc = new OpenApiDocument();
-
-
-
-        var context = CreateDocumentFilterContext(docName);
-
-
-
-
-
-
-
-        // Act
-
-
-
-        filter.Apply(swaggerDoc, context);
-
-
-
-
-
-
-
-        // Assert
-
-
-
-        swaggerDoc.Security.Should().NotBeNullOrEmpty();
-
-
-
-        var requirement = swaggerDoc.Security[0];
-
-
-
-        requirement.Values.First().Should().Contain(new[] { "agent:READ", "advisor:READ", "client:READ", "product:READ", "CGU:READ", "CGU:WRITE" });
-
-
-
-    }
-
-
-
-
-
-
-
-    [Theory]
-
-
-
-    [InlineData("client-portal-v1")]
-
-
-
-    [InlineData("client-portal-v2")]
-
-
-
-    [InlineData("client-portal")]
-
-
-
-    public void DomainScopeDocumentFilter_AppliesClientPortalScopes_ForClientPortalDocuments(string docName)
-
-
-
-    {
-
-
-
-        // Arrange
-
-
-
-        var filter = new DomainScopeDocumentFilter();
-
-
-
-        var swaggerDoc = new OpenApiDocument();
-
-
-
-        var context = CreateDocumentFilterContext(docName);
-
-
-
-
-
-
-
-        // Act
-
-
-
-        filter.Apply(swaggerDoc, context);
-
-
-
-
-
-
-
-        // Assert
-
-
-
-        swaggerDoc.Security.Should().NotBeNullOrEmpty();
-
-
-
-        var requirement = swaggerDoc.Security[0];
-
-
-
-        requirement.Values.First().Should().BeEquivalentTo(new[] { "client:READ", "CGU:READ", "CGU:WRITE" });
-
-
-
-    }
-
-
-
-    public class SampleDto { }
-
-    public class SampleGenericDto<T> { }
-
-
-
-    [Fact]
-
-    public void SchemaIdFor_GeneratesCollisionFreeDeterministicIds()
-
-    {
-
-        // Reflection to test SchemaIdFor logic
-
-        var method = typeof(SwaggerConfiguration).GetMethod("SchemaIdFor", BindingFlags.NonPublic | BindingFlags.Static);
-
-        method.Should().NotBeNull();
-
-
-
-        var nonGenericId = (string)method!.Invoke(null, [typeof(SampleDto)])!;
-
-        var genericId = (string)method.Invoke(null, [typeof(SampleGenericDto<SampleDto>)])!;
-
-
-
-        nonGenericId.Should().Be("SampleDto");
-
-        genericId.Should().Be("SampleDtoSampleGenericDto");
-
-    }
-
-}
-
-using Microsoft.OpenApi;
-
-using Swashbuckle.AspNetCore.SwaggerGen;
-
-using System.Collections.Generic;
-
-
-
-namespace AEW.JU0.PatrimonialAPI.WebApi.Configuration;
-
-
-
-/// <summary>
-
-/// Applies a root-level security requirement to each Swagger document containing
-
-/// only the scope(s) relevant to that domain.
-
-///
-
-/// Domain documents (agent, client, advisor, product, cgu) get their own scope only.
-
-/// Version documents (v1, etc.) get all scopes.
-
-/// openid and offline_access are APP-level scopes — never included in API contracts.
-
-/// </summary>
-
-internal sealed class DomainScopeDocumentFilter : IDocumentFilter
-
-{
-
-    public void Apply(OpenApiDocument swaggerDoc, DocumentFilterContext context)
-
-    {
-
-        string[] scopes;
-
-
-
-        if (SwaggerConfiguration.DomainScopes.TryGetValue(context.DocumentName, out var domainScopes))
-
-        {
-
-            // Exact domain document match (agent, client, advisor, product, cgu)
-
-            scopes = domainScopes;
-
-        }
-
-        else if (context.DocumentName.StartsWith("partner", System.StringComparison.OrdinalIgnoreCase))
-
-        {
-
-            // Espace Partenaire application contract: consumes agent, advisor, client and product data
-
-            scopes = ["agent:READ", "advisor:READ", "client:READ", "product:READ", "CGU:READ", "CGU:WRITE"];
-
-        }
-
-        else if (context.DocumentName.StartsWith("client-portal", System.StringComparison.OrdinalIgnoreCase))
-
-        {
-
-            // Espace Client application contract: consumes client, document and cgu data
-
-            scopes = ["client:READ", "CGU:READ", "CGU:WRITE"];
-
-        }
-
-        else
-
-        {
-
-            // Full version document (v1, v2, etc.) — all domain scopes
-
-            scopes = ["agent:READ", "client:READ", "advisor:READ", "product:READ", "CGU:READ", "CGU:WRITE"];
-
-        }
-
-
-
-        var scheme = new OpenApiSecuritySchemeReference(SwaggerConfiguration.OAuth2SchemeName, swaggerDoc);
-
-
-
-        swaggerDoc.Security ??= [];
-
-        swaggerDoc.Security.Clear();
-
-        swaggerDoc.Security.Add(new OpenApiSecurityRequirement
-
-        {
-
-            [scheme] = new List<string>(scopes)
-
-        });
-
-    }
-
-}
-using AEW.JU0.PatrimonialAPI.WebApi.Attributes;
-
-using Asp.Versioning.ApiExplorer;
-
-using Microsoft.AspNetCore.Builder;
-
-using Microsoft.Extensions.Configuration;
-
-using Microsoft.Extensions.DependencyInjection;
-
-using Microsoft.Extensions.Hosting;
-
-using Microsoft.Extensions.Options;
-
-using Microsoft.OpenApi;
-
-using Serilog;
-
-using Swashbuckle.AspNetCore.SwaggerGen;
-
-using System;
-
-using System.Collections.Generic;
-
-using System.Linq;
-
-
-
-namespace AEW.JU0.PatrimonialAPI.WebApi.Configuration;
-
-
-
-/// <summary>
-
-/// Deferred Swagger document configuration — runs after the full DI container is built,
-
-/// so IApiVersionDescriptionProvider is safely available.
-
-/// </summary>
-
-internal sealed class ConfigureSwaggerOptions : IConfigureOptions<SwaggerGenOptions>
-
-{
-
-    private readonly IApiVersionDescriptionProvider _provider;
-
-
-
-    public ConfigureSwaggerOptions(IApiVersionDescriptionProvider provider)
-
-        => _provider = provider;
-
-
-
-    public void Configure(SwaggerGenOptions options)
-
-    {
-
-        // One Swagger doc per discovered API version (e.g. v1, v2 in the future)
-
-        foreach (var description in _provider.ApiVersionDescriptions)
-
-        {
-
-            options.SwaggerDoc(description.GroupName, new OpenApiInfo
-
-            {
-
-                Title = $"Patrimonial API - Full ({description.GroupName})",
-
-                Version = description.GroupName,
-
-                Description = description.IsDeprecated
-
-                    ? "Complete API with all endpoints — **this version is deprecated**."
-
-                    : "Complete API with all endpoints.",
-
-
-
-                Contact = SwaggerConfiguration.Contact,
-
-            });
-
-        }
-
-
-
-        // Filtered docs — one per controller domain
-
-        options.SwaggerDoc("agent", new OpenApiInfo
-
-        {
-
-            Title = "Patrimonial API - Agent",
-
-            Version = "v1",
-
-            Description = "Agent business data: commissions, outstandings, clients, distributions",
-
-            Contact = SwaggerConfiguration.Contact,
-
-        });
-
-
-
-        options.SwaggerDoc("client", new OpenApiInfo
-
-        {
-
-            Title = "Patrimonial API - Client",
-
-            Version = "v1",
-
-            Description = "Client operations: holdings, wallet, distributions, certificates",
-
-            Contact = SwaggerConfiguration.Contact,
-
-        });
-
-
-
-        options.SwaggerDoc("advisor", new OpenApiInfo
-
-        {
-
-            Title = "Patrimonial API - Advisor",
-
-            Version = "v1",
-
-            Description = "Financial advisor management: Salesforce contact and updates",
-
-            Contact = SwaggerConfiguration.Contact,
-
-        });
-
-
-
-        options.SwaggerDoc("product", new OpenApiInfo
-
-        {
-
-            Title = "Patrimonial API - Product",
-
-            Version = "v1",
-
-            Description = "Product information from RCE and Unicia databases",
-
-            Contact = SwaggerConfiguration.Contact,
-
-        });
-
-
-
-        options.SwaggerDoc("document", new OpenApiInfo
-
-        {
-
-            Title = "Patrimonial API - Document",
-
-            Version = "v1",
-
-            Description = "DocuWare document management: search, retrieval and download",
-
-            Contact = SwaggerConfiguration.Contact,
-
-        });
-
-
-
-        options.SwaggerDoc("cgu", new OpenApiInfo
-
-        {
-
-            Title = "Patrimonial API - CGU",
-
-            Version = "v1",
-
-            Description = "CGU endpoints",
-
-            Contact = SwaggerConfiguration.Contact,
-
-        });
-
-
-
-        // Application-specific contracts generated dynamically per discovered API version
-
-        foreach (var description in _provider.ApiVersionDescriptions)
-
-        {
-
-            var versionGroup = description.GroupName;
-
-
-
-            options.SwaggerDoc($"partner-{versionGroup}", new OpenApiInfo
-
-            {
-
-                Title = $"Patrimonial API - Espace Partenaire ({versionGroup})",
-
-                Version = versionGroup,
-
-                Description = description.IsDeprecated
-
-                    ? $"Dedicated API contract for Espace Partenaire ({versionGroup}) -- **this version is deprecated**."
-
-                    : $"Dedicated API contract for Espace Partenaire ({versionGroup}).",
-
-                Contact = SwaggerConfiguration.Contact,
-
-            });
-
-
-
-            options.SwaggerDoc($"client-portal-{versionGroup}", new OpenApiInfo
-
-            {
-
-                Title = $"Patrimonial API - Espace Client ({versionGroup})",
-
-                Version = versionGroup,
-
-                Description = description.IsDeprecated
-
-                    ? $"Dedicated API contract for Espace Client ({versionGroup}) -- **this version is deprecated**."
-
-                    : $"Dedicated API contract for Espace Client ({versionGroup}).",
-
-                Contact = SwaggerConfiguration.Contact,
-
-            });
-
-        }
-
-
-
-        // Backward compatibility aliases for existing tooling / pipelines pointing to unversioned doc names
-
-        options.SwaggerDoc("partner", new OpenApiInfo
-
-        {
-
-            Title = "Patrimonial API - Espace Partenaire (v1 alias)",
-
-            Version = "v1",
-
-            Description = "Dedicated API contract for Espace Partenaire (v1 compatibility alias). Prefer partner-v1.",
-
-            Contact = SwaggerConfiguration.Contact,
-
-        });
-
-
-
-        options.SwaggerDoc("client-portal", new OpenApiInfo
-
-        {
-
-            Title = "Patrimonial API - Espace Client (v1 alias)",
-
-            Version = "v1",
-
-            Description = "Dedicated API contract for Espace Client (v1 compatibility alias). Prefer client-portal-v1.",
-
-            Contact = SwaggerConfiguration.Contact,
-
-        });
-
-
-
-        // Registered full version group names (e.g. "v1", "v2")
-
-        var versionGroupNames = _provider.ApiVersionDescriptions
-
-            .Select(d => d.GroupName)
-
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-
-
-        // DocInclusionPredicate:
-
-        // 1. Version documents ("v1", "v2"): include endpoint if apiDesc matches the version.
-
-        // 2. Application documents ("partner-v1", "client-portal-v1"): include endpoint if apiDesc matches version AND application tag.
-
-        // 3. Application alias documents ("partner", "client-portal"): match v1 AND application tag.
-
-        // 4. Domain documents ("agent", "client", etc.): include if endpoint explicitly tags the domain (v1 by default).
-
-        options.DocInclusionPredicate((docName, apiDesc) =>
-
-        {
-
-            // Case 1: Global version documents ("v1", "v2", ...)
-
-            if (versionGroupNames.Contains(docName))
-
-            {
-
-                return string.Equals(apiDesc.GroupName, docName, StringComparison.OrdinalIgnoreCase);
-
-            }
-
-
-
-            var descriptor = apiDesc.ActionDescriptor
-
-                as Microsoft.AspNetCore.Mvc.Controllers.ControllerActionDescriptor;
-
-
-
-            if (descriptor == null)
-
-                return false;
-
-
-
-            var includeInDocs = descriptor.MethodInfo
-
-                .GetCustomAttributes(typeof(IncludeInDocumentsAttribute), true)
-
-                .FirstOrDefault() as IncludeInDocumentsAttribute;
-
-
-
-            var docs = includeInDocs?.Documents;
-
-            if (docs == null || docs.Length == 0)
-
-                return false;
-
-
-
-            // Never expose internal-only endpoints in frontend/domain contracts unless explicitly targeting internal-api
-
-            if (docs.Contains("internal-api", StringComparer.OrdinalIgnoreCase) &&
-
-                !string.Equals(docName, "internal-api", StringComparison.OrdinalIgnoreCase))
-
-            {
-
-                return false;
-
-            }
-
-
-
-            // Case 2: Version-aware application contracts ("partner-v1", "client-portal-v1", etc.)
-
-            if (docName.StartsWith("partner-", StringComparison.OrdinalIgnoreCase))
-
-            {
-
-                var targetVersion = docName["partner-".Length..];
-
-                if (!string.Equals(apiDesc.GroupName, targetVersion, StringComparison.OrdinalIgnoreCase))
-
-                    return false;
-
-
-
-                return docs.Contains("agent", StringComparer.OrdinalIgnoreCase)
-
-                    || docs.Contains("advisor", StringComparer.OrdinalIgnoreCase)
-
-                    || docs.Contains("partner", StringComparer.OrdinalIgnoreCase);
-
-            }
-
-
-
-            if (docName.StartsWith("client-portal-", StringComparison.OrdinalIgnoreCase))
-
-            {
-
-                var targetVersion = docName["client-portal-".Length..];
-
-                if (!string.Equals(apiDesc.GroupName, targetVersion, StringComparison.OrdinalIgnoreCase))
-
-                    return false;
-
-
-
-                return docs.Contains("client", StringComparer.OrdinalIgnoreCase)
-
-                    || docs.Contains("document", StringComparer.OrdinalIgnoreCase)
-
-                    || docs.Contains("cgu", StringComparer.OrdinalIgnoreCase)
-
-                    || docs.Contains("client-portal", StringComparer.OrdinalIgnoreCase);
-
-            }
-
-
-
-            // Case 3: Application aliases ("partner", "client-portal") targeting v1
-
-            if (string.Equals(docName, "partner", StringComparison.OrdinalIgnoreCase))
-
-            {
-
-                if (!string.Equals(apiDesc.GroupName, "v1", StringComparison.OrdinalIgnoreCase))
-
-                    return false;
-
-
-
-                return docs.Contains("agent", StringComparer.OrdinalIgnoreCase)
-
-                    || docs.Contains("advisor", StringComparer.OrdinalIgnoreCase)
-
-                    || docs.Contains("partner", StringComparer.OrdinalIgnoreCase);
-
-            }
-
-
-
-            if (string.Equals(docName, "client-portal", StringComparison.OrdinalIgnoreCase))
-
-            {
-
-                if (!string.Equals(apiDesc.GroupName, "v1", StringComparison.OrdinalIgnoreCase))
-
-                    return false;
-
-
-
-                return docs.Contains("client", StringComparer.OrdinalIgnoreCase)
-
-                    || docs.Contains("document", StringComparer.OrdinalIgnoreCase)
-
-                    || docs.Contains("cgu", StringComparer.OrdinalIgnoreCase)
-
-                    || docs.Contains("client-portal", StringComparer.OrdinalIgnoreCase);
-
-            }
-
-
-
-            // Case 4: Domain documents (Axway "agent", "client", "advisor", "product", "document", "cgu")
-
-            // Preserve existing Axway contracts on v1 endpoints
-
-            if (string.Equals(apiDesc.GroupName, "v1", StringComparison.OrdinalIgnoreCase))
-
-            {
-
-                return docs.Contains(docName, StringComparer.OrdinalIgnoreCase);
-
-            }
-
-
-
-            return false;
-
-        });
-
-    }
-
-}
-
-
-
-/// <summary>
-
-/// Swagger/OpenAPI configuration extensions
-
-/// </summary>
-
-public static class SwaggerConfiguration
-
-{
-
-    internal const string OAuth2SchemeName = "OAuth2";
-
-
-
-    /// <summary>
-
-    /// Scopes required per gateway domain document.
-
-    /// openid and offline_access belong to the APP config only — not declared per API.
-
-    /// </summary>
-
-    internal static readonly Dictionary<string, string[]> DomainScopes = new()
-
-    {
-
-        ["agent"]   = ["agent:READ"],
-
-        ["client"]  = ["client:READ"],
-
-        ["advisor"] = ["advisor:READ"],
-
-        ["product"] = ["product:READ"],
-
-        ["cgu"]     = ["CGU:READ", "CGU:WRITE"],
-
-    };
-
-    internal static OpenApiContact Contact { get; } = new()
-
-    {
-
-        Name = "LD-AEW-IT MOE",
-
-        Email = "ld-aew-it_moe@eu.aew.com"
-
-    };
-
-    /// <summary>
-
-    /// Builds a file-system-safe, collision-free schema ID for any type.
-
-    ///
-
-    /// Rules:
-
-    ///   - Non-generic types  →  simple type name (e.g. "AgentDto")
-
-    ///   - Generic types      →  args first, then base name (e.g. PaginatedResult&lt;AgentDto&gt; → "AgentDtoPaginatedResult")
-
-    /// </summary>
-
-    private static string SchemaIdFor(Type type)
-
-    {
-
-        if (!type.IsGenericType)
-
-            return type.Name;
-
-
-
-        var baseName = type.Name[..type.Name.IndexOf('`')];
-
-        var args = string.Concat(type.GetGenericArguments().Select(SchemaIdFor));
-
-        return $"{args}{baseName}";
-
-    }
-
-
-
-    /// <summary>
-
-    /// Adds Swagger generation with multiple document support.
-
-    /// Version-specific docs are configured via <see cref="ConfigureSwaggerOptions"/>
-
-    /// which is resolved after the full DI container is built.
-
-    /// </summary>
-
-    public static IServiceCollection AddSwaggerDocumentation(this IServiceCollection services)
-
-    {
-
-        // Register the deferred configurator — it will be called by the framework
-
-        // after all services (including IApiVersionDescriptionProvider) are available.
-
-        services.AddTransient<IConfigureOptions<SwaggerGenOptions>, ConfigureSwaggerOptions>();
-
-
-
-        services.AddSwaggerGen(options =>
-
-        {
-
-            // Enable annotations
-
-            options.EnableAnnotations();
-
-
-
-            // Use collision-free schema IDs for generics
-
-            options.CustomSchemaIds(SchemaIdFor);
-
-
-
-            // OAuth2 Authorization Code + PKCE security scheme.
-
-            // Required by the Axway gateway deployer — type "http" is not authorized.
-
-            // The gateway reads this scheme to configure its inbound security profiles.
-
-            // The API itself validates the resulting JWT Bearer token independently.
-
-            options.AddSecurityDefinition(SwaggerConfiguration.OAuth2SchemeName,
-
-            new OpenApiSecurityScheme
-
-            {
-
-                Type = SecuritySchemeType.OAuth2,
-
-                Flows = new OpenApiOAuthFlows
-
-                {
-
-                    AuthorizationCode = new OpenApiOAuthFlow
-
-                    {
-
-                        AuthorizationUrl = new Uri("/oauth/authorize", UriKind.Relative),
-
-                        TokenUrl         = new Uri("/oauth/token",     UriKind.Relative),
-
-                        Scopes = new Dictionary<string, string>
-
-                        {
-
-                            { "agent:READ",   "Access agent data" },
-
-                            { "client:READ",  "Access client data" },
-
-                            { "advisor:READ", "Access advisor data" },
-
-                            { "product:READ", "Access product data" },
-
-                            { "CGU:READ",     "Read CGU data" },
-
-                            { "CGU:WRITE",    "Write CGU data" },
-
-                        }
-
-                    }
-
-                }
-
-            });
-
-
-
-            // Per-domain scope filtering — each domain document only requires its own scope(s).
-
-            // Version docs (v1, etc.) include all scopes.
-
-            options.DocumentFilter<DomainScopeDocumentFilter>();
-
-
-
-            // Server URL is replaced at deploy time by XLDeploy via scanPlaceholders.
-
-            // Uses SWAGGER_SERVER_URL (WITHOUT /api) — distinct from BACKEND_URL (WITH /api).
-
-            //
-
-            // Axway routing breakdown:
-
-            //   - config.json backend_url = {{BACKEND_URL}} = .../api  → Backend service URL in Axway
-
-            //   - swagger servers[0].url  = {{SWAGGER_SERVER_URL}} = ...  (no /api)
-
-            //     Axway appends swagger paths (/v1/...) to this → per-method routing URL
-
-            //
-
-            // Using BACKEND_URL here would produce /api/v1/... routed on top of a backend
-
-            // that already has /api → double /api/api.
-
-            // Confirmed working in DEV (September 2026).
-
-            options.AddServer(new OpenApiServer
-
-            {
-
-                Url = "{{API_patrimonial-api_SWAGGER_SERVER_URL}}",
-
-                Description = "Patrimonial API"
-
-            });
-
-
-
-            // Include XML comments
-
-            var xmlFile = $"{System.Reflection.Assembly.GetExecutingAssembly().GetName().Name}.xml";
-
-            var xmlPath = System.IO.Path.Combine(System.AppContext.BaseDirectory, xmlFile);
-
-            if (System.IO.File.Exists(xmlPath))
-
-                options.IncludeXmlComments(xmlPath);
-
-        });
-
-        return services;
-
-    }
-
-
-
-    public static IApplicationBuilder BuildSwagger(this WebApplication app)
-
-    {
-
-        var swaggerEnabled = app.Configuration.GetValue<bool>("Swagger:Enabled");
-
-
-
-        if (swaggerEnabled)
-
-        {
-
-            Log.Information("Swagger enabled via configuration - enabling Swagger UI");
-
-
-
-            // Determine the base path for Swagger endpoints
-
-            var pathBase = app.Configuration.GetValue<string>("PathBase") ?? string.Empty;
-
-            var isDevelopment = app.Environment.IsDevelopment();
-
-
-
-            // In SwaggerGen mode (CI pipeline), dotnet swagger tofile triggers the PreSerializeFilter
-
-            // via an internal HTTP request. httpReq.Host.Value resolves to the Jenkins container IP,
-
-            // which must not end up in the generated swagger.json.
-
-            // The placeholder {{API_patrimonial-api_BACKEND_URL}} declared in AddSwaggerDocumentation()
-
-            // must be preserved so XLDeploy can resolve it at deploy time via scanPlaceholders.
-
-            var isSwaggerGenOnly = string.Equals(
-
-                Environment.GetEnvironmentVariable("SWAGGER_GEN_ONLY"), "true",
-
-                StringComparison.OrdinalIgnoreCase);
-
-
-
-            // In non-Development environments, PathBase is set to /api in Program.cs
-
-            // We need to account for this when generating Swagger endpoint URLs
-
-            var swaggerBasePath = !isDevelopment && string.IsNullOrEmpty(pathBase) ? "/api" : pathBase;
-
-
-
-            Log.Information("Swagger base path: {SwaggerBasePath} (IsDevelopment: {IsDevelopment}, SwaggerGenOnly: {SwaggerGenOnly})",
-
-                string.IsNullOrEmpty(swaggerBasePath) ? "(root)" : swaggerBasePath, isDevelopment, isSwaggerGenOnly);
-
-
-
-            app.UseSwagger(c =>
-
-            {
-
-                c.PreSerializeFilters.Add((swagger, httpReq) =>
-
-                {
-
-                    if (isSwaggerGenOnly)
-
-                    {
-
-                        // Preserve the XLDeploy placeholder — do not override with the Jenkins container IP.
-
-                        // The placeholder is already set via options.AddServer() in AddSwaggerDocumentation().
-
-                        return;
-
-                    }
-
-
-
-                    // In all other environments, reflect the actual host and base path.
-
-                    var serverUrl = $"{httpReq.Scheme}://{httpReq.Host.Value}{swaggerBasePath}";
-
-                    swagger.Servers = new List<OpenApiServer>
-
-                    {
-
-                        new() { Url = serverUrl }
-
-                    };
-
-                });
-
-            });
-
-
-
-            // Resolve version descriptions to build the Swagger UI dropdown
-
-            var provider = app.Services.GetRequiredService<IApiVersionDescriptionProvider>();
-
-
-
-            app.UseSwaggerUI(options =>
-
-            {
-
-                // One entry per discovered API version
-
-                foreach (var description in provider.ApiVersionDescriptions.OrderByDescending(d => d.ApiVersion))
-
-                {
-
-                    var label = description.IsDeprecated
-
-                        ? $"Full API {description.GroupName} (deprecated)"
-
-                        : $"Full API {description.GroupName}";
-
-
-
-                    options.SwaggerEndpoint(
-
-                        $"{swaggerBasePath}/swagger/{description.GroupName}/swagger.json",
-
-                        label);
-
-                }
-
-
-
-                // Application-specific contracts versioned dynamically
-
-                foreach (var description in provider.ApiVersionDescriptions.OrderByDescending(d => d.ApiVersion))
-
-                {
-
-                    options.SwaggerEndpoint(
-
-                        $"{swaggerBasePath}/swagger/partner-{description.GroupName}/swagger.json",
-
-                        $"Espace Partenaire ({description.GroupName})");
-
-
-
-                    options.SwaggerEndpoint(
-
-                        $"{swaggerBasePath}/swagger/client-portal-{description.GroupName}/swagger.json",
-
-                        $"Espace Client ({description.GroupName})");
-
-                }
-
-
-
-                // Backward compatibility aliases
-
-                options.SwaggerEndpoint($"{swaggerBasePath}/swagger/partner/swagger.json", "Espace Partenaire (v1 alias)");
-
-                options.SwaggerEndpoint($"{swaggerBasePath}/swagger/client-portal/swagger.json", "Espace Client (v1 alias)");
-
-
-
-                options.SwaggerEndpoint($"{swaggerBasePath}/swagger/agent/swagger.json", "Agent");
-
-                options.SwaggerEndpoint($"{swaggerBasePath}/swagger/client/swagger.json", "Client");
-
-                options.SwaggerEndpoint($"{swaggerBasePath}/swagger/advisor/swagger.json", "Advisor");
-
-                options.SwaggerEndpoint($"{swaggerBasePath}/swagger/product/swagger.json", "Product");
-
-                options.SwaggerEndpoint($"{swaggerBasePath}/swagger/document/swagger.json", "Document");
-
-                options.SwaggerEndpoint($"{swaggerBasePath}/swagger/cgu/swagger.json", "CGU");
-
-
-
-                // Set the route prefix to empty string so Swagger UI is available at /swagger
-
-                options.RoutePrefix = "swagger";
-
-            });
-
-        }
-
-        else
-
-        {
-
-            Log.Information("Swagger disabled via configuration");
-
-        }
-
-
-
-        return app;
-
-    }
-
-}
-
-
-# Plan d'Architecture et d'Implémentation - Versionnement d'API (HZ6-212)
-
-
-
-> **Document de cadrage et plan d'exécution consolidé**  
-
-> Ticket Jira : [HZ6-212](https://aewdatamanagementit.atlassian.net/browse/HZ6-212) — *Mise en place du versionning d'API*  
-
-> Application cible : `AEW.JU0.PatrimonialAPI` (.NET 10, Clean Architecture, CQRS MediatR, Axway Gateway, Angular Frontends)
-
-
-
----
-
-
-
-## 1. Audit de l'existant & Analyse du repository
-
-
-
-| Composant | État constaté dans le repository | Rôle actuel |
-
-| :--- | :--- | :--- |
-
-| **`Asp.Versioning.Mvc`** (v8.1.0) | Présent dans `WebApi.csproj` et configuré dans `Program.cs` | Gère la stratégie d'URL segment `/v{version:apiVersion}/` et l'injection d'en-têtes HTTP (`api-supported-versions`). `GroupNameFormat = "'v'VVV"`. |
-
-| **Contrôleurs existants** | `AgentController`, `ClientController`, `AdvisorController`, `ProductController`, `CguController`, `HealthController`, etc. | Tous annotés avec `[ApiVersion("1.0")]` et route `v{version:apiVersion}/[controller]`. |
-
-| **Documents Swagger existants** | Définis dans `SwaggerConfiguration.cs` | Document global dynamique découvert par `_provider.ApiVersionDescriptions` (`v1`) + 6 documents par domaine : `agent`, `client`, `advisor`, `product`, `document`, `cgu` + 1 interne `internal-api`. |
-
-| **Filtrage Swagger** | `IncludeInDocumentsAttribute` sur les méthodes | Utilisé par `DocInclusionPredicate` pour peupler les 6 documents domaines consommés pour la publication des API Axway. |
-
-| **Sécurité OAuth2** | `DomainScopeDocumentFilter.cs` | Assigne les scopes autorisés par document (`agent:READ`, `client:READ`, `advisor:READ`, `product:READ`, `CGU:READ`, `CGU:WRITE`). |
-
-| **Déploiement Axway / XL Deploy** | Placeholders `{{API_patrimonial-api_SWAGGER_SERVER_URL}}` et mode `SWAGGER_GEN_ONLY` | Garantit que le `tofile` s'exécute sans base de données et que XL Deploy substitue l'URL de Gateway sans doubler `/api`. |
-
-| **Pipeline Jenkins** | `.jenkins/Jenkinsfile` | Compile en Release, exécute les tests xUnit, publie l'artefact WebApi pour XL Deploy. Pas d'export OpenAPI vers Artifactory ni de vérification breaking changes automatisée aujourd'hui. |
-
-
-
----
-
-
-
-## 2. Analyse des anomalies constatées (Code Review)
-
-
-
-### Anomalie critique 1 : Filtrage des versions Swagger incomplet (`DocInclusionPredicate`)
-
-* **Constat dans le code :**
-
-  ```csharp
-
-  var versionGroupNames = _provider.ApiVersionDescriptions.Select(d => d.GroupName).ToHashSet();
-
-  if (versionGroupNames.Contains(docName))
-
-      return true; // BUG : ne compare jamais la version de l'endpoint apiDesc avec docName !
-
-  ```
-
-* **Impact :** Dès qu'un endpoint ou contrôleur `v2` sera créé, il sera inclus à la fois dans le document `v1` et dans le document `v2`. Le contrat `v1` ne sera pas protégé.
-
-* **Correction requise :** Vérifier explicitement que `apiDesc.GroupName` correspond à `docName` pour les documents de version globale, ou filtrer via `apiDesc.ActionDescriptor.EndpointMetadata.OfType<ApiVersionMetadata>()`.
-
-
-
-### Anomalie critique 2 : Périmètre des applications (EP / EC) rigide et incomplet
-
-* **Constat :** L'approche initiale déduisait `partner` = `agent` + `advisor` et `client-portal` = `client` + `document` + `cgu`.
-
-* **Réalité métier :** L'**Espace Partenaire (EP)** consomme également des endpoints `Client` (ex: portefeuille client, attestations), `Product` (catalogue SCPI) et `CGU`.
-
-* **Correction requise :** Ne pas faire d'association implicite par contrôleur entier. Utiliser l'attribut existant `[IncludeInDocuments("agent", "partner")]` ou des annotations explicites multi-cibles `[IncludeInDocuments("client", "partner", "client-portal")]` pour qualifier précisément l'appartenance de chaque endpoint.
-
-
-
-### Anomalie 3 : Contrats applicatifs non versionnés dynamiquement
-
-* **Constat :** `partner` et `client-portal` avaient été déclarés avec `Version = "v1"` en dur.
-
-* **Impact :** Si EP ou EC introduit une v2, il n'y a pas de document `partner-v2` ou `client-portal-v2` généré.
-
-* **Correction requise :** Découvrir dynamiquement les versions via `_provider.ApiVersionDescriptions` et enregistrer `partner-{version}` et `client-portal-{version}` (avec alias de rétrocompatibilité si nécessaire).
-
-
-
-### Anomalie 4 : Définition des scopes OAuth2 dans `DomainScopeDocumentFilter`
-
-* **Constat :** Le filtre n'associe les scopes que pour les 6 documents de domaine stricts. Tout document composite se voyait attribuer tous les scopes ou une liste incomplète.
-
-* **Correction requise :** Définir les scopes requis pour les documents composites applicatifs sans introduire de droits indus ni casser les documents de domaine Axway.
-
-
-
----
-
-
-
-## 3. Architecture Cible Recommandée
-
-
-
-```text
-
-                     ┌────────────────────────────────────────────────────────┐
-
-                     │               Frontend Espace Partenaire               │
-
-                     │          (Consomme partner-v1.json / API v1)           │
-
-                     └──────────────────────────┬─────────────────────────────┘
-
-                                                │
-
-                     ┌──────────────────────────┴─────────────────────────────┐
-
-                     │                Frontend Espace Client                  │
-
-                     │       (Consomme client-portal-v2.json / API v2)        │
-
-                     └──────────────────────────┬─────────────────────────────┘
-
-                                                │
-
-                                                ▼
-
-                     ┌────────────────────────────────────────────────────────┐
-
-                     │               Axway API Gateway (OAuth2)               │
-
-                     │  - Maintient les routes /v1/... et /v2/...             │
-
-                     │  - Consomme les contrats de domaine (agent, client...) │
-
-                     └──────────────────────────┬─────────────────────────────┘
-
-                                                │
-
-                                                ▼
-
- ┌───────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-
- │                                   AEW.JU0.PatrimonialAPI (.NET 10)                                        │
-
- │                                                                                                           │
-
- │   ┌──────────────────────── WebApi (Controllers & DTOs exposés) ──────────────────────────────────────┐   │
-
- │   │  Controllers v1 (existants)      : AgentController, ClientController...                           │   │
-
- │   │  Controllers / Actions v2        : V2/ClientController (uniquement pour les breaking changes)      │   │
-
- │   │  Contrats versionnés Swagger     : v1, v2, partner-v1, partner-v2, client-portal-v1, client-v2... │   │
-
- │   └──────────────────────────────────────────┬────────────────────────────────────────────────────────┘   │
-
- │                                              │ MediatR Commands & Queries                                 │
-
- │   ┌──────────────────────────────────────────▼────────────────────────────────────────────────────────┐   │
-
- │   │                 Application Layer (Clean Architecture & CQRS partagé)                             │   │
-
- │   │                 Pas de duplication inutile Application.V2 ou Domain.V2                            │   │
-
- │   └──────────────────────────────────────────┬────────────────────────────────────────────────────────┘   │
-
- │                                              │                                                            │
-
- │   ┌──────────────────────────────────────────▼────────────────────────────────────────────────────────┐   │
-
- │   │                       Domain Layer & Infrastructure (EF Core, Repositories)                       │   │
-
- │   └───────────────────────────────────────────────────────────────────────────────────────────────────┘   │
-
- └───────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-
-```
-
-
-
-### Distinction cruciale : Version REST vs Version OpenAPI vs Version Déploiement
-
-1. **Version REST (`/v1/`, `/v2/`)** : Reflète la compatibilité d'URL HTTP. Une version majeure n'est introduite que pour un **breaking change** (suppression de champ, renommage, type modifié, nouveau paramètre obligatoire).
-
-2. **Version du contrat OpenAPI (`1.0.0`, `1.1.0`, `2.0.0`)** : Version SemVer du contrat d'interface. Un ajout de propriété optionnelle incrémente le SemVer (ex. 1.1.0) tout en restant en `/v1/`.
-
-3. **Indépendance des déploiements** : Le versionnement REST et l'isolation des contrats OpenAPI garantissent l'**indépendance complète des cycles de développement, de régénération de code TypeScript et de release des Frontends (EP et EC)**. L'API backend PatrimonialAPI demeure en revanche un artefact déployable partagé.
-
-
-
----
-
-
-
-## 4. Fichiers impactés & Responsabilités
-
-
-
-| Fichier | Modification & Responsabilité |
-
-| :--- | :--- |
-
-| `src/WebApi/Configuration/SwaggerConfiguration.cs` | **P0 :** Corriger le `DocInclusionPredicate` pour vérifier `apiDesc.GroupName == docName`. Enregistrer dynamiquement les contrats applicatifs versionnés (`partner-{version}`, `client-portal-{version}`) tout en préservant intacts les 6 documents Axway (`agent`, `client`, etc.). Configurer les endpoints Swagger UI. |
-
-| `src/WebApi/Configuration/DomainScopeDocumentFilter.cs` | **P0 :** Prendre en charge les noms de documents versionnés (`partner-v1`, `client-portal-v1`, etc.) en leur associant les scopes OAuth2 appropriés sans altérer les documents de domaine. |
-
-| `src/WebApi/Attributes/IncludeInDocumentsAttribute.cs` | **P0 :** Vérifier que l'attribut supporte les multiples étiquettes cibles sans régression. |
-
-| `src/WebApi/Controllers/` | **P1 :** Annoter avec rigueur les endpoints partagés ou spécifiques aux applications via `[IncludeInDocuments]`. Standardiser l'utilisation de `[MapToApiVersion]` ou `Controllers/V2/` pour les évolutions cassantes. |
-
-| `src/WebApi/AEW.JU0.PatrimonialAPI.WebApi.csproj` | **P1 :** Ajuster la commande `dotnet swagger tofile` dans la cible PostBuild pour exporter les contrats applicatifs versionnés en mode `SWAGGER_GEN_ONLY`. |
-
-| `src/Tests/` | **P1 :** Ajouter les tests unitaires xUnit garantissant l'étanchéité des versions (Swagger v1 exclut v2, Swagger partner exclut les routes non-partner, pas de régression sur les documents Axway). |
-
-| `docs/coding conventions/openapi-http-client-generation.md` | **P1 :** Formaliser la gouvernance des versions, les règles breaking vs non-breaking, et les commandes de régénération front. |
-
-
-
----
-
-
-
-## 5. Matrice de Couverture des Critères d'Acceptation Jira
-
-
-
-| Critère d'acceptation Jira | Prise en compte dans la solution | Statut |
-
-| :--- | :--- | :--- |
-
-| **1. Stratégie de versionnement définie** | Définition claire : URL segment (`/v1/`, `/v2/`) pour les breaking changes, SemVer OpenAPI pour les contrats, conservation de v1 pour les ajouts rétrocompatibles. | Couvert |
-
-| **2. Appels EP et EC ciblant des versions distinctes** | Génération de contrats OpenAPI découplés (`partner-v{X}`, `client-portal-v{Y}`) et coexistence simultanée v1/v2 dans le moteur ASP.NET. | Couvert |
-
-| **3. Mises en production indépendantes EP / EC** | Découplage complet des artefacts frontends : un changement dans EP ne force aucune régénération ni mise en production de EC. | Couvert |
-
-| **4. Documentation API reflétant les versions** | Swagger UI et OpenAPI exposent dynamiquement toutes les versions globales et applicatives disponibles. | Couvert |
-
-
-
----
-
-
-
-## 6. Plan d'Implémentation & Roadmap Progressive
-
-
-
-### Phase 1 : Correctifs du moteur Swagger & Filtrage (P0)
-
-1. **Corriger `DocInclusionPredicate`** dans `SwaggerConfiguration.cs` :
-
-   - Pour un document de version globale (`v1`, `v2`), vérifier strictement que `apiDesc.GroupName.Equals(docName, StringComparison.OrdinalIgnoreCase)`.
-
-   - Pour un document applicatif versionné (`partner-v1`, `client-portal-v1`), vérifier la version ET l'appartenance de l'action via `IncludeInDocumentsAttribute`.
-
-   - Pour les documents de domaine Axway historiques (`agent`, `client`...), préserver leur fonctionnement existant pour ne créer aucune régression de passerelle.
-
-2. **Adapter `DomainScopeDocumentFilter.cs`** pour mapper les scopes nécessaires aux nouveaux documents applicatifs versionnés.
-
-3. **Mettre à jour Swagger UI** pour référencer dynamiquement les versions disponibles.
-
-
-
-### Phase 2 : Tests Unitaires et Validation d'Isolement (P1)
-
-1. Créer une suite de tests unitaires xUnit dédiés au versioning dans `src/Tests/WebApi/Configuration/SwaggerVersioningTests.cs` :
-
-   - Vérifier que le document `v1` contient les routes v1.
-
-   - Vérifier le filtrage étanche de `partner` vs `client-portal`.
-
-   - Valider la coexistence d'un endpoint v2 pilote sans pollution du document v1.
-
-   - Valider la préservation stricte des documents Axway.
-
-
-
-### Phase 3 : Export OpenAPI & Automatisation du Build (P1)
-
-1. Mettre à jour `AEW.JU0.PatrimonialAPI.WebApi.csproj` pour exporter les fichiers de spécification requis lors des builds locaux ou CI (`swagger.json`, `swagger-partner-v1.json`, `swagger-client-v1.json`).
-
-
-
-### Phase 4 : Documentation & Synthèse CI/CD (P2)
-
-1. Mettre à jour la documentation technique `docs/coding conventions/openapi-http-client-generation.md`.
-
-2. Documenter la stratégie de publication vers Artifactory et de contrôle de rupture via `oasdiff` pour instruction de la suite CI/CD Jenkins.
-
-
-
----
-
-
-
-## 7. Décisions Soumises à Validation de l'Équipe
-
-
-
-1. **Convention de nommage des documents Frontends :**  
-
-   * Proposition : `partner-v1` (pour l'Espace Partenaire) et `client-portal-v1` (pour l'Espace Client).
-
-2. **Périmètre des endpoints partagés :**  
-
-   * Confirmer les routes de `ClientController` consommées par l'Espace Partenaire (ex: consultation de portefeuille, attestations) pour leur poser l'annotation `[IncludeInDocuments("client", "partner", "client-portal")]`.
-
-3. **Industrialisation CI/CD (P2) :**  
-
-   * La mise en place de l'outil `oasdiff` et la publication automatisée des contrats JSON vers Artifactory feront l'objet d'une sous-tâche ou d'un ticket dédié d'infrastructure Jenkins une fois le socle API validé.
-
-
-
-
-
----
-
-
-
-## 8. Statut d'Implémentation & Résultats de Validation (23/12/2026)
-
-
-
-### A. Livrables P0 & P1 Complétés
-
-1. **`SwaggerConfiguration.cs` :**
-
-   - Correction stricte du `DocInclusionPredicate` : exclusion mutuelle vérifiée par `string.Equals(apiDesc.GroupName, docName, StringComparison.OrdinalIgnoreCase)`.
-
-   - Génération dynamique des contrats applicatifs versionnés : `partner-{version}`, `client-portal-{version}`.
-
-   - Préservation des alias de rétrocompatibilité : `partner`, `client-portal`.
-
-   - Préservation stricte des 6 documents de domaine Axway : `agent`, `client`, `advisor`, `product`, `document`, `cgu`.
-
-   - Filtrage de sécurité empêchant l'exposition des endpoints internes (`internal-api`) dans les contrats frontends.
-
-   - Swagger UI dynamique affichant les contrats applicatifs versionnés, les contrats globaux et les documents Axway.
-
-2. **`DomainScopeDocumentFilter.cs` :**
-
-   - Prise en charge des contrats versionnés `partner-*` (scopes `agent:READ`, `advisor:READ`, `client:READ`, `product:READ`, `CGU:READ`, `CGU:WRITE`).
-
-   - Prise en charge des contrats `client-portal-*` (scopes `client:READ`, `CGU:READ`, `CGU:WRITE`).
-
-   - Préservation stricte des scopes unitaires historiques pour Axway.
-
-3. **`AEW.JU0.PatrimonialAPI.WebApi.csproj` :**
-
-   - Cible PostBuild `dotnet swagger tofile` configurée pour générer `swagger.json`, `swagger-partner-v1.json`, `swagger-client-portal-v1.json`, `swagger-partner.json` et `swagger-client.json` en mode `SWAGGER_GEN_ONLY`.
-
-   - Ajout de `InternalsVisibleTo` pour `AEW.JU0.PatrimonialAPI.Tests`.
-
-4. **Tests Unitaires xUnit (`SwaggerVersioningTests.cs`) :**
-
-   - 16 tests unitaires créés et validés avec succès (0 échec).
-
-   - Couverture : enregistrement Swagger dynamique, isolation stricte V1 vs V2, isolation des contrats applicatifs EP vs EC, préservation des endpoints partagés, exclusion des endpoints internes, et assignation exacte des scopes OAuth2.
-
-5. **Documentation Technique :**
-
-   - Mise à jour de `docs/coding conventions/openapi-http-client-generation.md` avec la stratégie de versioning, les règles breaking vs non-breaking, et la procédure de validation manuelle.
-
-
-
-### B. Résultats de Compilation et de Tests
-
-- `dotnet build AEW.JU0.PatrimonialAPI.sln` : **0 Erreur**
-
-- `dotnet test AEW.JU0.PatrimonialAPI.sln` : **676 tests exécutés, 676 réussis, 0 échec**
-
-<Project Sdk="Microsoft.NET.Sdk.Web">
-
-    <PropertyGroup>
-
-        <TargetFramework>net10.0</TargetFramework>
-
-        <GenerateDocumentationFile>true</GenerateDocumentationFile>
-
-        <NoWarn>$(NoWarn);1591</NoWarn>
-
-        <!-- Semantic version — bump on each release. CI can override with /p:Version=x.y.z.build -->
-
-        <Version>1.0.0</Version>
-
-        <!-- Prevent the SDK from appending the git SHA to AssemblyInformationalVersion -->
-
-        <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-
-        <!-- API schema version — incremented by CI when swagger.json changes. Override with /p:ApiSchemaVersion=N -->
-
-        <ApiSchemaVersion Condition="'$(ApiSchemaVersion)' == ''">dev</ApiSchemaVersion>
-
-    </PropertyGroup>
-
-    <!-- Stamp ApiSchemaVersion into the assembly as AssemblyMetadata("ApiSchemaVersion", N) -->
-
-    <ItemGroup>
-
-        <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
-
-            <_Parameter1>ApiSchemaVersion</_Parameter1>
-
-            <_Parameter2>$(ApiSchemaVersion)</_Parameter2>
-
-        </AssemblyAttribute>
-
-        <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleToAttribute">
-
-            <_Parameter1>AEW.JU0.PatrimonialAPI.Tests</_Parameter1>
-
-        </AssemblyAttribute>
-
-    </ItemGroup>
-
-    <ItemGroup>
-
-        <Content Include=".config\dotnet-tools.json" />
-
-    </ItemGroup>
-
-    <ItemGroup>
-
-        <ProjectReference Include="..\Application\AEW.JU0.PatrimonialAPI.Application.csproj" />
-
-        <ProjectReference Include="..\Infrastructure\AEW.JU0.PatrimonialAPI.Infrastructure.csproj" />
-
-        <ProjectReference Include="..\Messaging\AEW.JU0.PatrimonialAPI.Messaging.csproj" />
-
-    </ItemGroup>
-
-    <ItemGroup>
-
-        <EmbeddedResource Include="Assets\logo-AEW.png" />
-
-    </ItemGroup>
-
-    <ItemGroup>
-
-        <PackageReference Include="Asp.Versioning.Mvc" Version="8.1.0" />
-
-        <PackageReference Include="Asp.Versioning.Mvc.ApiExplorer" Version="8.1.0" />
-
-        <PackageReference Include="MediatR" Version="14.1.0" />
-
-        <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.10" />
-
-        <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.7" />
-
-        <PackageReference Include="Microsoft.Extensions.Options" Version="10.0.10" />
-
-        <PackageReference Include="Swashbuckle.AspNetCore" Version="10.1.7" />
-
-        <PackageReference Include="Swashbuckle.AspNetCore.Annotations" Version="10.1.7" />
-
-        <PackageReference Include="Serilog.AspNetCore" Version="10.0.0" />
-
-        <PackageReference Include="Serilog.Sinks.Console" Version="6.1.1" />
-
-        <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
-
-        <PackageReference Include="Serilog.Enrichers.Environment" Version="3.0.1" />
-
-        <PackageReference Include="Serilog.Enrichers.Process" Version="3.0.0" />
-
-        <PackageReference Include="Serilog.Enrichers.Thread" Version="4.0.0" />
-
-        <PackageReference Include="Serilog.Formatting.Compact" Version="3.0.0" />
-
-        <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="10.0.7" />
-
-        <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks.EntityFrameworkCore" Version="10.0.7" />
-
-        <PackageReference Include="Swashbuckle.AspNetCore.SwaggerUI" Version="10.1.7" />
-
-    </ItemGroup>
-
-    <ItemGroup>
-
-        <None Update="Certificates\jwt_aew.pem">
-
-            <CopyToOutputDirectory>Always</CopyToOutputDirectory>
-
-        </None>
-
-        <None Update="Certificates\jwt_aew_bench.pem">
-
-            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-
-        </None>
-
-        <None Update="Certificates\jwt_aew_dev.pem">
-
-            <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
-
-        </None>
-
-    </ItemGroup>
-
-    <Target Name="PostBuild" AfterTargets="PostBuildEvent" Condition="'$(Configuration)' == 'Debug' and '$(GENERATE_SWAGGER)' == 'true'">
-
-        <Exec Command="dotnet tool restore" />
-
-        <!-- SWAGGER_GEN_ONLY skips DB/Salesforce/DocuWare so the app starts without live connections -->
-
-        <!-- 1. Full API contract (v1) -->
-
-        <Exec Command="set SWAGGER_GEN_ONLY=true&amp;&amp; set ASPNETCORE_ENVIRONMENT=SwaggerGen&amp;&amp; dotnet swagger tofile --output swagger.json $(OutputPath)$(AssemblyName).dll v1" />
-
-        <!-- 2. Application-specific versioned contracts for frontend consumers -->
-
-        <Exec Command="set SWAGGER_GEN_ONLY=true&amp;&amp; set ASPNETCORE_ENVIRONMENT=SwaggerGen&amp;&amp; dotnet swagger tofile --output swagger-partner-v1.json $(OutputPath)$(AssemblyName).dll partner-v1" />
-
-        <Exec Command="set SWAGGER_GEN_ONLY=true&amp;&amp; set ASPNETCORE_ENVIRONMENT=SwaggerGen&amp;&amp; dotnet swagger tofile --output swagger-client-portal-v1.json $(OutputPath)$(AssemblyName).dll client-portal-v1" />
-
-        <!-- 3. Backward compatibility aliases for existing tooling / scripts -->
-
-        <Exec Command="set SWAGGER_GEN_ONLY=true&amp;&amp; set ASPNETCORE_ENVIRONMENT=SwaggerGen&amp;&amp; dotnet swagger tofile --output swagger-partner.json $(OutputPath)$(AssemblyName).dll partner" />
-
-        <Exec Command="set SWAGGER_GEN_ONLY=true&amp;&amp; set ASPNETCORE_ENVIRONMENT=SwaggerGen&amp;&amp; dotnet swagger tofile --output swagger-client.json $(OutputPath)$(AssemblyName).dll client-portal" />
-
-    </Target>
-
-</Project>
-
-# OpenAPI — HTTP Client Generation & API Versioning
-
-The API automatically generates OpenAPI contracts on local builds. Frontend applications read these contracts to generate type-safe HTTP clients.
-
-```
-patrimonial_api  →  swagger-partner-v1.json        →  npm run generate:api  →  rce_agent_extranet/src/app/core/api/
-patrimonial_api  →  swagger-client-portal-v1.json  →  npm run generate:api  →  espace_client/src/app/core/api/
-patrimonial_api  →  swagger.json                   →  Full API spec (v1, etc.)
-```
-
----
-
-## 1. OpenAPI Contracts per Application (Isolation EP vs EC)
-
-To guarantee that developments and deployments of **Espace Partenaire (EP)** and **Espace Client (EC)** are strictly independent, Swagger exports separated contracts:
-
-- **`swagger-partner-v1.json`**: contains endpoints for Espace Partenaire (`agent`, `advisor`, plus shared `partner` tagged endpoints). Consumed by `rce_agent_extranet`.
-- **`swagger-client-portal-v1.json`**: contains endpoints for Espace Client (`client`, `document`, `cgu`, plus shared `client-portal` tagged endpoints). Consumed by the Espace Client frontend.
-- **`swagger.json`**: full API contract across all domains for the discovered global version (v1).
-- **Backward compatibility aliases**: `swagger-partner.json` and `swagger-client.json` are maintained for existing tooling/scripts.
-
-### How to trigger OpenAPI regeneration
-
-When `GENERATE_SWAGGER=true` (or via build target in Debug):
-
-```powershell
-$env:GENERATE_SWAGGER = "true"
-dotnet build src/WebApi
-```
-
-This generates all contracts in `src/WebApi/` without requiring live database connections (`SWAGGER_GEN_ONLY=true`).
-
----
-
-## 2. API Versioning Strategy (Major vs Minor)
-
-The API relies on `Asp.Versioning.Mvc` with URL segment versioning (`/v1/...`, `/v2/...`).
-
-### A. Non-breaking changes (Minor / In-place)
-- Adding an optional property to a response DTO or adding a new GET endpoint.
-- Kept in `v1.0`.
-- Existing frontends continue to work without modification. Only the frontend needing the new capability regenerates its client.
-
-### B. Breaking changes (Major version increment)
-- Renaming or deleting an existing field, changing route semantics or mandatory parameters.
-- Introduced under `v2.0` on the targeted controller/action (e.g. `[ApiVersion("2.0")]`).
-- The API hosts both `v1` and `v2` concurrently.
-- If EP requires breaking changes, only EP targets `/v2/agent/...`. EC remains on `/v1/client/...` with zero disruption.
-
-### C. Distinction between Versions
-1. **REST API Version** (`/v1/`, `/v2/`): HTTP URL routing compatibility.
-2. **OpenAPI Contract Version** (e.g. `1.1.0`, `2.0.0`): SemVer contract specification version.
-3. **Application Release Version**: Build and artifact version (e.g. `1.0.47`).
-
-> **Note on deployment independence:** REST API versioning decouples frontend client generation and release lifecycles. However, `PatrimonialAPI` remains a unified deployable backend service unless separate hosting architecture is introduced.
-
----
-
-## 3. Documenting an endpoint & Application Membership
-
-Use `[IncludeInDocuments]` to specify document membership:
+An endpoint annotated with:
 
 ```csharp
-// Espace Partenaire only
-[IncludeInDocuments("agent", "partner")]
+[IncludeInDocuments("client", "partner")]
+```
 
-// Espace Client only
+must appear in:
+
+- The Axway client domain document.
+- The corresponding partner application document.
+
+It must not automatically appear in client-portal documents.
+
+Correct application-specific filtering so that:
+
+- partner-{version} requires the explicit partner tag.
+- client-portal-{version} requires the explicit client-portal tag.
+- Both require the matching API version.
+- Shared endpoints explicitly declare both application tags.
+- Domain-only endpoints are not automatically included in frontend contracts.
+- Internal endpoints remain excluded from frontend contracts.
+
+Apply the same rules to the partner and client-portal compatibility aliases.
+
+Before removing implicit domain-based membership, inspect actual controller actions, existing frontend usage, generated clients and previous OpenAPI contracts.
+
+Update IncludeInDocuments annotations to preserve all legitimate existing frontend endpoints.
+
+Do not guess endpoint membership when the frontend source code or business requirements are unavailable.
+
+Provide a list of endpoints requiring team confirmation.
+
+Preserve all existing Axway domain tags.
+
+## 2. Verify internal API document compatibility — P0
+
+The implementation plan states that internal-api existed before HZ6-212, but the current ConfigureSwaggerOptions does not register it.
+
+Inspect the previous implementation and actual consumers.
+
+If internal-api previously existed, preserve its registration, filtering, Swagger UI visibility and export behavior where applicable.
+
+Explicitly define whether global version documents intentionally include internal endpoints.
+
+Ensure that internal endpoints are not accidentally published through frontend contracts or external Axway domain contracts.
+
+Do not change runtime authorization behavior.
+
+## 3. Correct OAuth2 scope handling — P0
+
+Review DomainScopeDocumentFilter.
+
+The DomainScopes dictionary does not contain the document domain.
+
+Consequently, document currently falls back to the full list of OAuth2 scopes.
+
+Inspect the previous configuration and the actual DocuWare webhook authentication mechanism.
+
+Do not invent a document:READ scope or change webhook authentication.
+
+Preserve the documented and existing security behavior.
+
+Review the hardcoded scope lists for partner and client-portal contracts.
+
+The same list is currently applied to every API version, regardless of actual endpoint membership.
+
+Distinguish:
+
+- OAuth2 scopes available in securitySchemes.
+- Root-level OpenAPI security requirements.
+- Operation-level security requirements.
+- Existing runtime authorization policies.
+- Axway security configuration.
+
+A root-level OAuth2 security requirement containing multiple scopes means that all listed scopes are required unless overridden by operation-level security.
+
+Do not incorrectly require all application scopes for every endpoint.
+
+Determine the correct application scope requirements from actual endpoint authorization metadata and existing documented policies.
+
+Prefer a simple reusable implementation.
+
+Preserve existing Axway domain security definitions and deployment behavior.
+
+Do not modify runtime authorization policies or grant additional permissions.
+
+Handle unknown document names explicitly rather than automatically assigning all scopes without justification.
+
+## 4. Preserve Axway backward compatibility — P0
+
+Compare the six existing domain contracts against their pre-HZ6-212 versions:
+
+- agent
+- client
+- advisor
+- product
+- document
+- cgu
+
+Verify that existing V1 paths, schemas, security requirements and placeholders remain compatible.
+
+Preserve:
+
+- SWAGGER_SERVER_URL.
+- BACKEND_URL.
+- SWAGGER_GEN_ONLY.
+- PathBase.
+- Existing OAuth2 configuration.
+- Existing Control-M integrations.
+- Existing deployment scripts.
+
+Do not change Axway or XL Deploy infrastructure.
+
+Document that introducing a future REST API V2 will require validation of the corresponding Axway publication and routing strategy.
+
+## 5. Improve existing unit tests — P1
+
+IMPORTANT: PatrimonialAPI currently uses unit tests only.
+
+Do not introduce integration tests, WebApplicationFactory, TestServer, Testcontainers or new test projects.
+
+Continue using the existing xUnit, Moq and FluentAssertions conventions.
+
+### 5.1 Explicit application membership tests
+
+Replace or extend the current DummyController fixtures with:
+
+```csharp
+[IncludeInDocuments("client", "partner")]
+public void PartnerOnlyEndpoint() { }
+
 [IncludeInDocuments("client", "client-portal")]
+public void ClientPortalOnlyEndpoint() { }
 
-// Shared endpoint (both applications)
 [IncludeInDocuments("client", "partner", "client-portal")]
+public void SharedEndpoint() { }
 
-// Technical / internal endpoint (never exposed to frontend contracts)
+[IncludeInDocuments("client")]
+public void DomainOnlyEndpoint() { }
+
 [IncludeInDocuments("internal-api")]
+public void InternalEndpoint() { }
+
+public void UntaggedEndpoint() { }
 ```
 
----
+Validate that:
 
-## 4. Generating the Angular clients
+- PartnerOnlyEndpoint appears only in the partner application contract and the client domain contract.
+- ClientPortalOnlyEndpoint appears only in the client-portal application contract and the client domain contract.
+- SharedEndpoint appears in both application contracts and the client domain contract.
+- DomainOnlyEndpoint appears in the domain contract but not in frontend contracts.
+- InternalEndpoint is excluded from frontend and external domain contracts.
+- UntaggedEndpoint follows the documented inclusion convention.
 
-### For Espace Partenaire (`rce_agent_extranet`):
-```powershell
-cd rce_agent_extranet
-npm run generate:api -- --input ../patrimonial_api/src/WebApi/swagger-partner-v1.json
+### 5.2 Fix test fixture paths
+
+Replace:
+
+```csharp
+RelativePath = $"v{groupName}/dummy/{actionName}"
 ```
 
-### For Espace Client (`espace_client`):
-```powershell
-cd espace_client
-npm run generate:api -- --input ../patrimonial_api/src/WebApi/swagger-client-portal-v1.json
+With:
+
+```csharp
+RelativePath = $"{groupName}/dummy/{actionName}"
 ```
 
-> **Never edit files inside `src/app/core/api/` manually** — they are fully overwritten on every run.
+The groupName already contains the v prefix.
 
----
+### 5.3 API version coverage
 
-## 5. Axway Gateway Compatibility
+Add or complete unit tests for:
 
-The six existing Axway domain documents are preserved intact:
-- `agent` (`agent:READ`)
-- `client` (`client:READ`)
-- `advisor` (`advisor:READ`)
-- `product` (`product:READ`)
-- `document` (DocuWare webhook)
-- `cgu` (`CGU:READ`, `CGU:WRITE`)
+- V1/V2 mutual exclusion.
+- Explicit application membership across multiple versions.
+- Multiversion endpoint descriptions.
+- Version-neutral endpoints according to the existing API Explorer behavior.
+- Deprecated version descriptions.
+- V1 compatibility aliases excluding V2 endpoints.
+- Unknown document names.
+- Missing IncludeInDocuments annotations.
+- Existing internal document behavior.
 
-All deployment placeholders (`{{API_patrimonial-api_SWAGGER_SERVER_URL}}`, `{{API_patrimonial-api_BACKEND_URL}}`), OAuth2 schemes, and PathBase behaviors are strictly preserved.
+Use mocked API Explorer metadata and existing unit test fixtures.
 
----
+Do not create artificial production V2 endpoints.
 
-## 6. Manual Functional Validation Procedure
+### 5.4 Scope tests
 
-1. **Verify Swagger UI**:
-   - Start the API (`dotnet run --project src/WebApi`).
-   - Navigate to `/swagger`.
-   - Verify that the definition dropdown lists:
-     - `Full API v1`
-     - `Espace Partenaire (v1)`
-     - `Espace Client (v1)`
-     - `Espace Partenaire (v1 alias)` / `Espace Client (v1 alias)`
-     - All 6 Axway domain documents (`Agent`, `Client`, `Advisor`, `Product`, `Document`, `CGU`).
-2. **Verify Contract Isolation**:
-   - `partner-v1` contains only EP-eligible endpoints and excludes internal endpoints.
-   - `client-portal-v1` contains only EC-eligible endpoints and excludes internal endpoints.
-   - Shared endpoints appear in both contracts.
-3. **Verify OAuth2 Security Requirements**:
-   - Check that domain contracts only require their specific scopes, while composite application contracts require their combined authorized scopes.
+Use BeEquivalentTo instead of Contain when asserting exact expected scope sets.
 
+Add coverage for:
 
+- All existing Axway domain documents.
+- The document domain and its actual security mechanism.
+- Version-specific application scope requirements.
+- Unknown document names.
+- Absence of unintended additional scopes.
+- Correct operation-level requirements where applicable.
 
+## 6. Schema ID compatibility — P1
 
+The current SchemaIdFor implementation preserves existing DTO names, which is desirable.
 
+However, it is not guaranteed to be collision-free when different namespaces contain DTOs with identical names in the same document.
 
+The current test named SchemaIdFor_GeneratesCollisionFreeDeterministicIds does not demonstrate collision prevention.
 
+Rename the test to accurately describe the existing behavior.
+
+Correct misleading comments claiming universal collision-free schema IDs.
+
+Preserve existing schema IDs and generated TypeScript model names.
+
+Document a convention for future versioned DTOs, such as ClientV2Dto, when necessary.
+
+Do not introduce a global schema naming refactoring.
+
+Avoid testing private methods through reflection when the behavior can be tested through the configured Swagger schema ID selector.
+
+## 7. OpenAPI export review — P1
+
+Swagger document registration is dynamic, but the PostBuild export is currently hardcoded to V1.
+
+Review the existing .csproj and export conventions.
+
+Ensure:
+
+- Existing export filenames remain compatible.
+- Application-specific contracts are exported correctly.
+- swagger-client.json does not overwrite an existing Axway client domain contract.
+- Existing Axway domain exports remain functional.
+- Future versions can be exported through a documented and maintainable mechanism.
+- No unnecessary empty application contracts are exported.
+
+A configurable export list or a documented explicit addition for each future major version is acceptable.
+
+Avoid introducing complex build infrastructure.
+
+Verify the actual execution environment before changing the existing Windows-specific commands.
+
+Execute the OpenAPI generation process with GENERATE_SWAGGER=true and SWAGGER_GEN_ONLY=true as appropriate.
+
+A successful standard build alone does not demonstrate that OpenAPI export works.
+
+Inspect the actual generated JSON files.
+
+## 8. Frontend compatibility — P1
+
+Verify the actual npm generate:api scripts.
+
+Do not assume that the following command is supported:
+
+```bash
+npm run generate:api -- --input ...
+```
+
+The existing Espace Partenaire documentation identifies openapi.json as the source of truth for client generation.
+
+Preserve the existing frontend workflow unless a change is required and validated.
+
+Ensure that each frontend can explicitly select its API contract without modifying generated TypeScript clients manually.
+
+Verify that generated paths and configured base URLs do not duplicate API version segments.
+
+If frontend repositories are unavailable, clearly document the remaining validation steps.
+
+## 9. Documentation corrections — P1
+
+Update:
+
+docs/coding conventions/openapi-http-client-generation.md
+
+And the existing implementation plan:
+
+.kilo/plans/1798023897796-api-versioning-plan.md
+
+Correct the following statements:
+
+- REST API versioning enables independent frontend release lifecycles but does not guarantee complete deployment independence.
+- Application membership is explicit and independent of domain membership.
+- Swagger contract filtering is not a runtime authorization mechanism.
+- Swagger registration is dynamic, while export behavior must reflect the actual implementation.
+- Existing schema IDs are preserved but are not universally collision-free.
+- Future API V2 exposure requires Axway routing and publication validation.
+- OpenAPI info.version currently contains the REST version group. Do not claim that contract SemVer is implemented unless a separate semantic version mechanism actually exists.
+
+Document the actual implementation and distinguish implemented functionality from future recommendations.
+
+## 10. Scope limitation
+
+Implement targeted P0 and P1 corrections only.
+
+Do not introduce:
+
+- Integration testing infrastructure.
+- Artificial production V2 endpoints.
+- Unnecessary architectural abstractions.
+- Unrelated business changes.
+- Jenkins infrastructure changes.
+- Artifactory infrastructure changes.
+- XL Deploy infrastructure changes.
+- New dependencies without justification.
+
+P2 remains outside the current implementation scope.
+
+## 11. Final validation
+
+After applying the corrections:
+
+1. Run the complete solution build.
+2. Run the complete existing xUnit test suite.
+3. Execute actual OpenAPI contract generation.
+4. Inspect the generated contracts.
+5. Compare existing Axway contracts against their baseline.
+6. Verify explicit EP/EC endpoint isolation.
+7. Verify existing schema identifiers.
+8. Verify OAuth2 scope compatibility.
+9. Update the technical documentation.
+10. Update the existing implementation plan.
+
+Provide a final report containing:
+
+- List of modified files.
+- Issues corrected.
+- Architectural decisions.
+- Actual build results.
+- Actual unit test results.
+- Generated OpenAPI files.
+- Endpoint membership matrix.
+- Axway compatibility assessment.
+- OAuth2 scope assessment.
+- Remaining risks.
+- Manual validation results.
+- Pending external validations.
+- Jira acceptance criteria coverage matrix.
+
+Do not mark HZ6-212 as fully validated when frontend consumption, Axway publication or real HTTP V1/V2 coexistence has not been verified.
+
+Do not claim successful execution of checks that were not performed.
+
+You are authorized to implement these targeted corrections.
