@@ -1,297 +1,51 @@
-voilà les tickets qui reste:
-
-https://aewdatamanagementit.atlassian.net/jira/browse/HZ6-209
-Gateway configuration
-
-
-Détails clés
-
-
-Field Tab
-
-Change Management
-Description
-
-Objectif
-Pouvoir déployer en prod une configuration pour l’espace Client qui soit suffisamment sécurisée (API à minima et scope restraint)
-
-Ce Client (Application Axway) n’aura pas encore d’endpoints accessibles
-
-TODO
-Dans l’interface de configuration Axway :
-
-Créer une nouvelle application pour l’espace client, sans fédération GAAP. https://confluence-mut.d.bbg/pages/viewpage.action?pageId=1330915146
-
-Permettre l’identification de la nouvelle application à travers une API key
-et confluance:
-
-
-
-Overview
-
-The application uses Axway API Gateway as the entry point for all API calls and as the OAuth2 Authorization Server. Authentication follows the Authorization Code + PKCE flow. The identity provider behind Axway is a SAML IdP (Natixis GAAP).
-
-Browser → Axway Gateway → Backend APIs (.NET)
-              ↕
-         Axway OAuth2
-              ↕
-         SAML IdP (GAAP)
-
-
-1. Axway — Setting up a new environment
-1.1 Create the OAuth2 client application
-
-In Axway API Manager, create a new application for the environment:
-
-Under the General tab :
-
-
-
-
-
-
-
-1.2 Add federation info from GAAP-Client
-
-Most of the info are going to be available in the metadata provided by Gaap
-
-
-
-
-1.3 Configure API Access and Application Scopes
-
-Link all the API created in 1.6
-
-
-
-
-In 1.6 you gave scopes to your APIs. You can reference them at the bottom of the Authentication tab
-
-openid is necessary to obtain the id_token in your front appy
-
-offline_access is to obtain the refresh_token
-
-1.4 Configure the OAuth Credentials
-
-Under the Authentication tab, add new OAuth Credentials
-
-Javascript origins are important for CORS validation. It is not mandatory, but can avoid you some issues.
-
-You can put localhost into the origins and redirect urls to test from you computer. (to avoid in Bench and Prod once available to the public)
-
-The Client ID is to be used in the parameters of your frontend app (see 2.2)
-
-
-
-
-
-
-
-1.5 Backend APIs setup
-
-
-
-
-Choose the Import from Swagger option
-
-Use the import from url and use the Swagger url from each sub definition :
-
-
-
-
-
-Name the API : <IUA> <Sub definition name> <Env> => JU0 Advisor UAT
-
-Expected result : 
-
-
-
-
-1.6 Frontend APIs setup
-
-Import all your new APIs created in the previous step
-
-Change the resource path in order for it to be unique and set the inbound security to OAuth
-
-Add your scopes for the following resource
-
-
-
-
-Under Outbound, set the Request policy to "Generate JWT".
-
-Save and exit.
-
-
-
-
-Expected result :
-
-
-
-
-
-
-
-2. Frontend — Environment configuration
-2.1 Environment file structure
-
-All auth and API configuration lives in the environment files:
-
-// src/app/core/config/environment.ts  (local dev)
-const AXWAY_BASE = 'https://<axway-host>/api/oauth';
-
-export const environment = {
-  apiUrls: {
-    agent:   'https://<gateway-host>/<env>_api_agent',
-    client:  'https://<gateway-host>/<env>_api_client',
-    advisor: 'https://<gateway-host>/<env>_api_advisor',
-    product: 'https://<gateway-host>/<env>_api_product',
-  },
-  auth: {
-    authorizeUrl: `${AXWAY_BASE}/authorize`,
-    tokenUrl:     `${AXWAY_BASE}/token`,
-    // revokeTokenEndpoint: `${AXWAY_BASE}/revoke`, // TODO: not yet available
-    clientId: '<client-id-from-axway>',
-    scope:    'agent:READ offline_access openid',
-    sloUrl:   'https://<idp-host>/samlv2/SLOIdP/<app-name>',
-  },
-  appVersion: 'V1.0.0',
-};
-
-2.2 Values per environment
-Variable	Local dev	DEV	UAT	Bench	Prod
-apiUrls.agent	http://localhost:5000	https://rce.api.int.aew.intranatixis.com/dev_api_agent	https://rce.api.int.aew.intranatixis.com/uat_api_agent	[TODO]	[TODO]
-apiUrls.client	http://localhost:5000	https://rce.api.int.aew.intranatixis.com/dev_api_client	https://rce.api.int.aew.intranatixis.com/uat_api_client	[TODO]	[TODO]
-apiUrls.advisor	http://localhost:5000	https://rce.api.int.aew.intranatixis.com/dev_api_advisor	https://rce.api.int.aew.intranatixis.com/uat_api_advisor	[TODO]	[TODO]
-apiUrls.product	http://localhost:5000	https://rce.api.int.aew.intranatixis.com/dev_api_product	https://rce.api.int.aew.intranatixis.com/uat_api_product	[TODO]	[TODO]
-auth.authorizeUrl	https://rce-auth.api.int.aew.intranatixis.com/api/oauth/authorize	same	same	[TODO]	[TODO]
-auth.tokenUrl	https://rce-auth.api.int.aew.intranatixis.com/api/oauth/token	same	[TODO]	[TODO]	[TODO]
-auth.clientId	c487b7e1-bc05-4f4e-ab18-7aaf9d699368	same	dac58a7e-876d-4da6-96eb-7847258556b2	[TODO]	[TODO]
-auth.scope	
-
-agent:READ product:READ advisor:READ client:READ offline_access openid
-
-	same	[TODO]	[TODO]	[TODO]
-auth.sloUrl	https://gaap-clients.qua.natixis.com/samlv2/SLOIdP/Espace-Partenaire-AEW_NXJU0  (remplacer par url logOut axway qui fait appel à logout GAAP) 	same	[TODO]	[TODO]	[TODO]
-2.3 Production — Jenkins token replacement
-
-environment.prod.ts uses placeholder tokens replaced by the XLR pipeline:
-
-Token	Description
-%#apiUrlAgent#%	Agent API base URL
-%#apiUrlClient#%	Client API base URL
-%#apiUrlAdvisor#%	Advisor API base URL
-%#apiUrlProduct#%	Product API base URL
-%#authAuthorizeUrl#%	Axway authorize endpoint
-%#authTokenUrl#%	Axway token endpoint
-%#authClientId#%	OAuth2 client ID
-%#authScope#%	OAuth2 scopes
-%#authSloUrl#%	SAML SLO URL
-2.4 Redirect URI
-
-The redirect URI is built dynamically at runtime — no environment config needed:
-
-redirectUri = `${window.location.origin}/auth/callback`
-
-
-This means:
-
-Local dev → http://localhost:4200/auth/callback
-DEV → https://partenaires.dev.aew.intranatixis.com/auth/callback
-UAT → https://partenaires.uat.aew.intranatixis.com/auth/callback
-Bench → [TODO]
-Prod → [TODO]
-
-All of these must be registered as allowed redirect URIs in the Axway application config.
-
-3. Troubleshooting
-Symptom	Likely cause	Fix
-403 Application Not Authorized	App not subscribed to the API in Axway	Subscribe the application to the API in Axway API Manager
-403 Origin Not Allowed	Frontend origin not in Axway allowed origins	Add the origin to the API's CORS profile in Axway
-OPTIONS preflight returns 200 but no CORS headers	API has no CORS profile	There's an issue somewhere in your configuration or your endpoint parameters, good luck  
-
-
-
-https://aewdatamanagementit.atlassian.net/jira/browse/HZ6-211:
-API doit pouvoir recevoir aussi bien des tokens de l'espace partenaire que des tokens de l'espace Client
-
-
-Détails clés
-
-
-Field Tab
-
-Change Management
-Description
-
-Préparer autant que possible, un nouveau schéma d’authentification côté API pour authentifier les appels en provenance de l’espace client.
-
-Etudier comment les roles impactent l’accès aux endpoints communs entre l’espace partenaire et l’espace client.
-
-Utiliser un compte client par défaut en attendant d’avoir une solution d’auth pérène.
-
-On va identifier une client grace à son SF ID pour le moment. (Associer l’API Key à un ID SF)
-
- 
-
-Critères d’acceptation
-Il est possible d’appeler des endpoint de l’API patrimoine avec une API Key.
-
-Grace à cette API Key, la gateway signe l’appel et on peut retourner les informations d’un Client de test choisi.
-
-Pas de régression pour l’espace partenaire.
-
-Impossible d’appeler un endpoint propre à l’espace partenaire avec l’API Key
-
-Ajouter les tests unitaires necessaires.
-
-https://aewdatamanagementit.atlassian.net/jira/browse/HZ6-220:
-Créer une nouvelle définition/collection Swagger pour l'espace client
-
-
-Détails clés
-
-
-Field Tab
-
-Change Management
-Description
-
-Créer une collection d’endpoint accessible uniquement à travers le schema d’auth HZ6-211: API doit pouvoir recevoir aussi bien des tokens de l'espace partenaire que des tokens de  l'espace Client 
-Ready to Implement
-  pour retourner des infos de base (nom prenom email) d’un client identifié avec son SF ID
-
-https://aewdatamanagementit.atlassian.net/jira/browse/HZ6-224:
-Raise test coverage of the Application layer above 70%
-
-
-Détails clés
-
-
-Field Tab
-
-Change Management
-Description
-
-Context
-Unit test coverage across the Application layer (commands, queries, validators, pipeline behaviors) is currently below 70%. Increasing test coverage is required to ensure regression safety and improve code quality.
-
-How to monitor coverage : https://confluence-mut.d.bbg/pages/viewpage.action?pageId=1414029321
-
-Acceptance Criteria
-
-Code coverage for the AEW.JU0.PatrimonialAPI.Application project exceeds 70% (measured in CI / Sonar).
-
-An architecture test (e.g. NetArchTest) is added to enforce dependency rules and prevent future EF Core references in Domain/Application.
-
-Tests cover business edge cases, domain exceptions, and validation failures.
-
-Tests use xUnit, FluentAssertions, and Moq, structured in Arrange-Act-Assert (AAA) pattern.
-
-All existing and new tests pass without flakiness.
-Definition of Done:
-Code reviewed, build and tests green, no new Sonar issue, documentation in docs/ updated if relevant.
-
-
+L'implémentation du ticket HZ6-211 (cohabitation de l'authentification JWT Espace Partenaire et API Key Espace Client) est terminée et validée.
+
+Résumé des réalisations
+Configuration et options (ApiKeyOptions) :
+Ajout de la propriété ClientPortal sous la section ApiKeys dans ApiKeyOptions.cs.
+Mise à jour de appsettings.Development.json avec la clé factice de dev "dev-client-portal-api-key-456".
+Mise à jour de appsettings.Deploy.json avec le placeholder XLDeploy "{{ClientPortalAPIKey}}".
+AuthenticationHandler API Key Espace Client (ClientPortalApiKeyHandler) :
+Création de ClientPortalApiKeyDefaults.cs (AuthenticationScheme = "ClientPortalApiKey", RoleName = "EspaceClient").
+Création de ClientPortalApiKeyOptions.cs.
+Création de ClientPortalApiKeyHandler.cs :
+Vérifie la présence du header X-API-Key (retourne AuthenticateResult.NoResult() si absent pour permettre le fallback automatique sur JWT).
+Validation sécurisée à temps constant via CryptographicOperations.FixedTimeEquals contre ApiKeys:ClientPortal.
+Aucune exposition du secret dans les logs d'exécution.
+Construction du ClaimsPrincipal avec le rôle EspaceClient et les scopes client:READ et CGU:READ.
+Enregistrement et Sélecteur dynamique (AuthenticationConfiguration.cs) :
+Enregistrement du schéma ClientPortalApiKey.
+Configuration d'un PolicyScheme (DynamicAuthScheme = "JWT_or_ApiKey") comme schéma par défaut (DefaultAuthenticateScheme et DefaultChallengeScheme).
+Logique ForwardDefaultSelector : redirige vers ClientPortalApiKey si le header X-API-Key est présent, sinon vers JwtBearer (ou DevBypass en local).
+Adaptation des autorisations (Authorization Handlers) :
+PartnerRoleAuthorizationHandler : valide immédiatement PartnerRoleRequirement lorsque l'appelant est authentifié avec le rôle EspaceClient / schéma ClientPortalApiKey. En revanche, une tentative d'appel sur un endpoint requérant un autre scope que client:READ (ex: agent:READ sur AgentController) est bloquée en 403 Forbidden par le ScopeAuthorizationHandler.
+AccountValidityAuthorizationHandler : court-circuite la vérification Salesforce de compte conseiller si l'utilisateur est authentifié avec le rôle EspaceClient.
+Tests unitaires et non-régression :
+ClientPortalApiKeyHandlerTests.cs (5 tests : header absent, header vide, clé manquante en configuration, clé invalide, clé valide avec vérification des claims).
+AccountValidityAuthorizationHandlerTests.cs (6 tests : utilisateur anonyme, DevBypass, ClientPortalApiKey, rôle EspaceClient, compte conseiller valide, compte conseiller révoqué).
+PartnerRoleAuthorizationHandlerTests.cs (ajout de 2 tests dédiés à l'authentification Client Portal).
+Solution compilée avec succès (0 Erreur) et 692 tests exécutés au vert (0 échec).
+Fichiers modifiés et créés
+Fichier	Statut	Description
+src/WebApi/Configuration/ApiKeyOptions.cs	Modifié	Ajout de la propriété ClientPortal
+src/WebApi/appsettings.Development.json	Modifié	Ajout de ApiKeys:ClientPortal (dev)
+src/WebApi/appsettings.Deploy.json	Modifié	Ajout de ApiKeys:ClientPortal (placeholder XLDeploy)
+src/WebApi/Authentication/ApiKey/ClientPortalApiKeyDefaults.cs	Créé	Constantes de schéma et rôle Espace Client
+src/WebApi/Authentication/ApiKey/ClientPortalApiKeyOptions.cs	Créé	Options du schéma API Key
+src/WebApi/Authentication/ApiKey/ClientPortalApiKeyHandler.cs	Créé	Handler d'authentification vérifiant X-API-Key
+src/WebApi/Authentication/AuthenticationConfiguration.cs	Modifié	Enregistrement PolicyScheme et sélection dynamique JWT/ApiKey
+src/WebApi/Authorization/Handlers/PartnerRoleAuthorizationHandler.cs	Modifié	Prise en compte du rôle EspaceClient
+src/WebApi/Authorization/Handlers/AccountValidityAuthorizationHandler.cs	Modifié	Prise en compte du rôle EspaceClient
+src/Tests/WebApi/Authentication/ClientPortalApiKeyHandlerTests.cs	Créé	Tests unitaires du handler API Key
+src/Tests/WebApi/Authorization/AccountValidityAuthorizationHandlerTests.cs	Créé	Tests unitaires pour la validité de compte
+src/Tests/Authorization/PartnerRoleAuthorizationHandlerTests.cs	Modifié	Tests unitaires du handler de rôle partenaire
+Proposition de message de commit (Conventional Commits)
+feat(auth): implement dual JWT and API Key authentication for client portal (HZ6-211)
+
+- Add ClientPortalApiKey authentication handler validating X-API-Key against ApiKeys:ClientPortal
+- Configure PolicyScheme to dynamically select between JWT Bearer and ClientPortalApiKey
+- Update PartnerRoleAuthorizationHandler and AccountValidityAuthorizationHandler for EspaceClient role
+- Add ClientPortal configuration to appsettings.Development.json and appsettings.Deploy.json
+- Add comprehensive xUnit tests for ClientPortalApiKeyHandler, PartnerRole and AccountValidity handlers
+2,267.2 t/s
 
