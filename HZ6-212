@@ -1,51 +1,96 @@
-L'implémentation du ticket HZ6-211 (cohabitation de l'authentification JWT Espace Partenaire et API Key Espace Client) est terminée et validée.
+Perform a focused architecture and security review of the current HZ6-211 implementation.
 
-Résumé des réalisations
-Configuration et options (ApiKeyOptions) :
-Ajout de la propriété ClientPortal sous la section ApiKeys dans ApiKeyOptions.cs.
-Mise à jour de appsettings.Development.json avec la clé factice de dev "dev-client-portal-api-key-456".
-Mise à jour de appsettings.Deploy.json avec le placeholder XLDeploy "{{ClientPortalAPIKey}}".
-AuthenticationHandler API Key Espace Client (ClientPortalApiKeyHandler) :
-Création de ClientPortalApiKeyDefaults.cs (AuthenticationScheme = "ClientPortalApiKey", RoleName = "EspaceClient").
-Création de ClientPortalApiKeyOptions.cs.
-Création de ClientPortalApiKeyHandler.cs :
-Vérifie la présence du header X-API-Key (retourne AuthenticateResult.NoResult() si absent pour permettre le fallback automatique sur JWT).
-Validation sécurisée à temps constant via CryptographicOperations.FixedTimeEquals contre ApiKeys:ClientPortal.
-Aucune exposition du secret dans les logs d'exécution.
-Construction du ClaimsPrincipal avec le rôle EspaceClient et les scopes client:READ et CGU:READ.
-Enregistrement et Sélecteur dynamique (AuthenticationConfiguration.cs) :
-Enregistrement du schéma ClientPortalApiKey.
-Configuration d'un PolicyScheme (DynamicAuthScheme = "JWT_or_ApiKey") comme schéma par défaut (DefaultAuthenticateScheme et DefaultChallengeScheme).
-Logique ForwardDefaultSelector : redirige vers ClientPortalApiKey si le header X-API-Key est présent, sinon vers JwtBearer (ou DevBypass en local).
-Adaptation des autorisations (Authorization Handlers) :
-PartnerRoleAuthorizationHandler : valide immédiatement PartnerRoleRequirement lorsque l'appelant est authentifié avec le rôle EspaceClient / schéma ClientPortalApiKey. En revanche, une tentative d'appel sur un endpoint requérant un autre scope que client:READ (ex: agent:READ sur AgentController) est bloquée en 403 Forbidden par le ScopeAuthorizationHandler.
-AccountValidityAuthorizationHandler : court-circuite la vérification Salesforce de compte conseiller si l'utilisateur est authentifié avec le rôle EspaceClient.
-Tests unitaires et non-régression :
-ClientPortalApiKeyHandlerTests.cs (5 tests : header absent, header vide, clé manquante en configuration, clé invalide, clé valide avec vérification des claims).
-AccountValidityAuthorizationHandlerTests.cs (6 tests : utilisateur anonyme, DevBypass, ClientPortalApiKey, rôle EspaceClient, compte conseiller valide, compte conseiller révoqué).
-PartnerRoleAuthorizationHandlerTests.cs (ajout de 2 tests dédiés à l'authentification Client Portal).
-Solution compilée avec succès (0 Erreur) et 692 tests exécutés au vert (0 échec).
-Fichiers modifiés et créés
-Fichier	Statut	Description
-src/WebApi/Configuration/ApiKeyOptions.cs	Modifié	Ajout de la propriété ClientPortal
-src/WebApi/appsettings.Development.json	Modifié	Ajout de ApiKeys:ClientPortal (dev)
-src/WebApi/appsettings.Deploy.json	Modifié	Ajout de ApiKeys:ClientPortal (placeholder XLDeploy)
-src/WebApi/Authentication/ApiKey/ClientPortalApiKeyDefaults.cs	Créé	Constantes de schéma et rôle Espace Client
-src/WebApi/Authentication/ApiKey/ClientPortalApiKeyOptions.cs	Créé	Options du schéma API Key
-src/WebApi/Authentication/ApiKey/ClientPortalApiKeyHandler.cs	Créé	Handler d'authentification vérifiant X-API-Key
-src/WebApi/Authentication/AuthenticationConfiguration.cs	Modifié	Enregistrement PolicyScheme et sélection dynamique JWT/ApiKey
-src/WebApi/Authorization/Handlers/PartnerRoleAuthorizationHandler.cs	Modifié	Prise en compte du rôle EspaceClient
-src/WebApi/Authorization/Handlers/AccountValidityAuthorizationHandler.cs	Modifié	Prise en compte du rôle EspaceClient
-src/Tests/WebApi/Authentication/ClientPortalApiKeyHandlerTests.cs	Créé	Tests unitaires du handler API Key
-src/Tests/WebApi/Authorization/AccountValidityAuthorizationHandlerTests.cs	Créé	Tests unitaires pour la validité de compte
-src/Tests/Authorization/PartnerRoleAuthorizationHandlerTests.cs	Modifié	Tests unitaires du handler de rôle partenaire
-Proposition de message de commit (Conventional Commits)
-feat(auth): implement dual JWT and API Key authentication for client portal (HZ6-211)
+Do not modify source code until the proposed corrections have been explicitly approved.
 
-- Add ClientPortalApiKey authentication handler validating X-API-Key against ApiKeys:ClientPortal
-- Configure PolicyScheme to dynamically select between JWT Bearer and ClientPortalApiKey
-- Update PartnerRoleAuthorizationHandler and AccountValidityAuthorizationHandler for EspaceClient role
-- Add ClientPortal configuration to appsettings.Development.json and appsettings.Deploy.json
-- Add comprehensive xUnit tests for ClientPortalApiKeyHandler, PartnerRole and AccountValidity handlers
-2,267.2 t/s
+Read AI_RULES.md and the existing authentication, authorization, Axway and API documentation before starting.
 
+The current implementation introduces a ClientPortalApiKey authentication handler and a dynamic JWT/API Key policy scheme. However, several acceptance criteria and architectural concerns remain unresolved.
+
+### 1. Axway authentication architecture
+
+HZ6-211 explicitly requires Axway to authenticate the API Key and sign the backend request.
+
+Review the current implementation against HZ6-209 and determine whether direct API Key authentication in PatrimonialAPI is actually required.
+
+Prefer the existing trusted Axway JWT authentication architecture where compatible.
+
+Determine whether the direct API Key handler should be removed, restricted to local development, or retained following an explicitly approved architectural decision.
+
+Ensure that the implementation cannot unintentionally bypass the Gateway.
+
+Do not assume the Client Portal JWT format, issuer, audience, signature keys or claims before confirmation with the Axway team.
+
+### 2. Application authorization isolation
+
+Review the modification of PartnerRoleAuthorizationHandler.
+
+A Client Portal identity must not automatically satisfy a PartnerRoleRequirement merely because it has the EspaceClient role.
+
+Distinguish partner-only, client-only and explicitly shared endpoints.
+
+Reuse existing authorization requirements, handlers and ApplicationPermissions wherever possible.
+
+Preserve all existing Espace Partenaire authorization behavior.
+
+Verify resource-level authorization in addition to functional scopes, particularly for ClientController endpoints.
+
+### 3. Salesforce client identity
+
+Implement or propose a trusted server-side association between the authenticated Client Portal identity and a configured test Salesforce client ID.
+
+Define how the authenticated Salesforce client ID will be exposed to the Application layer for HZ6-220.
+
+Do not trust a Salesforce client ID supplied freely by the frontend.
+
+Use synthetic test data or an explicitly approved test account.
+
+### 4. Least privilege
+
+Review the justification for granting CGU:READ to Client Portal identities.
+
+Restrict permissions to client:READ unless additional scopes are explicitly required and approved.
+
+### 5. Authentication scheme selection
+
+Review ForwardDefaultSelector and its interaction with existing JWT Bearer, DevBypass and internal API Key authentication.
+
+Preserve ANAHICE and Control-M authentication.
+
+Define deterministic behavior when multiple credentials are supplied.
+
+Do not assume AuthenticateResult.NoResult automatically triggers another authentication handler.
+
+### 6. Account validity authorization
+
+Review the Client Portal bypass in AccountValidityAuthorizationHandler.
+
+Advisor-specific Salesforce validation must not apply to client identities, but the exemption must rely on a trusted and explicitly authenticated application identity.
+
+Do not introduce a generic authorization bypass based solely on a role string.
+
+### 7. Unit tests
+
+Use the existing xUnit, FluentAssertions and Moq test infrastructure.
+
+Cover authentication scheme selection, invalid credentials, missing configuration, trusted application identity, Salesforce ID mapping, partner-only endpoint rejection, client-only authorization, shared authorization, least privilege and internal API Key non-regression.
+
+Do not add integration test infrastructure.
+
+### 8. Documentation and deliverables
+
+Provide:
+
+- Current implementation audit.
+- Confirmed architectural and security issues.
+- Proposed target architecture.
+- Exact impacted files.
+- Authentication and authorization matrix.
+- Dependencies and decisions required from the Axway team.
+- Salesforce client identity mapping strategy.
+- Unit testing strategy.
+- Acceptance criteria coverage matrix.
+- Documentation updates required.
+
+Distinguish confirmed facts from assumptions and pending external validations.
+
+Do not modify source code until explicit approval is provided.
