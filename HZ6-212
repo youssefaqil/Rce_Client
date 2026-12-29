@@ -1,53 +1,124 @@
-Rapport d'Implémentation et d'Ajustements Finaux — HZ6-211
-Les derniers ajustements de sécurité, d'isolation stricte des autorisations et de validation fail-closed pour le ticket HZ6-211 ont été implémentés et validés par l'intégralité de la suite de tests xUnit.
+# HZ6-211 — Final Pre-Merge Security Corrections
 
-1. Synthèse des modifications apportées
-A. Isolation stricte des Autorisations (Élimination de la contamination PartnerRoleRequirement)
-PartnerRoleAuthorizationHandler : Restauration de la sémantique originelle. Le bypass inconditionnel sur le rôle EspaceClient a été intégralement supprimé. Seuls les profils partenaires légitimes (EspacePartenaireGroupId, ParticeepGroupId d'Anahice ou le DevBypass local) peuvent satisfaire cette exigence. Une identité Client Portal est désormais systématiquement rejetée en 403 Forbidden face à ce requirement.
-AuthorizationConfiguration.cs : Découplage clair des politiques de sécurité :
-Partner-only (agent:READ, advisor:READ, product:READ, CGU:READ, CGU:WRITE) : imposent RequireAuthenticatedUser + ScopeAuthorizationRequirement + AccountValidityRequirement + PartnerRoleRequirement.
-Shared (client:READ) : impose RequireAuthenticatedUser + ScopeAuthorizationRequirement + AccountValidityRequirement. Les requêtes de l'Espace Client comme celles de l'Espace Partenaire peuvent consommer cette ressource sous réserve de posséder le scope client:READ.
-AccountValidityAuthorizationHandler : L'exemption de vérification du compte conseiller Salesforce pour l'Espace Client s'appuie désormais sur ClaimsPrincipalExtensions.IsClientPortal(), qui valide d'abord Identity?.IsAuthenticated == true ainsi que le schéma authentifié ou les claims certifiés de rôle.
-B. Validation Robuste Fail-Closed de la Clé et de l'Identité Salesforce
-Dans ClientPortalApiKeyHandler.cs :
-Contrôle fail-closed de _apiKeyOptions.ClientPortal : échec immédiat (AuthenticateResult.Fail) si la clé est manquante, vide ou non résolue par XLDeploy (détection du préfixe {{).
-Contrôle fail-closed de _apiKeyOptions.ClientPortalSalesforceClientId : échec immédiat si l'ID client Salesforce de test est manquant, vide ou non résolu ({{).
-Comparaison en temps constant (CryptographicOperations.FixedTimeEquals) pour neutraliser les attaques par analyse temporelle (timing attacks).
-Émission stricte du moindre privilège : seul client:READ est émis (absence de CGU:READ), complété par le claim serveur client_salesforce_id.
-C. Déterminisme de la sélection de schéma (SelectAuthenticationScheme)
-Dans AuthenticationConfiguration.cs :
-Si un en-tête Authorization est présent (ex: Bearer JWT ou token mal formé/expiré), le sélecteur route impérativement vers le schéma partenaire par défaut (JwtBearerDefaults.AuthenticationScheme ou DevBypass), empêchant tout fallback silencieux non sécurisé vers l'API Key.
-Le schéma ClientPortalApiKey n'est sélectionné que si X-API-Key est fourni SANS en-tête Authorization.
-D. Accesseur d'Identité Client pour HZ6-220
-Dans ClaimsPrincipalExtensions.cs :
-Ajout de la méthode d'extension typée GetClientSalesforceId(this ClaimsPrincipal principal) extrayant de manière fiable l'identifiant Salesforce du client authentifié (client_salesforce_id, avec fallbacks standard salesforce_id et client_id).
-2. Matrice d'Autorisation (Partner-only vs Shared vs Client-only)
-Domaine / Ressource	Policy requise	Profil Partenaire (JWT / DevBypass)	Espace Client (API Key Sprint 0)	Anonyme	Statut / Séparation
-Agent (/v1/agent/*)	agent:READ	Autorisé (200)	Refusé (403 Forbidden) (PartnerRoleRequirement échoue)	401 Unauthorized	Partner-only
-Advisor (/v1/advisor/*)	advisor:READ	Autorisé (200)	Refusé (403 Forbidden) (PartnerRoleRequirement échoue)	401 Unauthorized	Partner-only
-Product (/v1/product/*)	product:READ	Autorisé (200)	Refusé (403 Forbidden) (PartnerRoleRequirement échoue)	401 Unauthorized	Partner-only
-CGU (/v1/cgu/*)	CGU:READ / CGU:WRITE	Autorisé (200)	Refusé (403 Forbidden) (Scope & PartnerRole échouent)	401 Unauthorized	Partner-only
-Client (/v1/client/*)	client:READ	Autorisé (200) (Conseiller Salesforce valide)	Autorisé (200) (Claim client_salesforce_id émis)	401 Unauthorized	Shared
-ANAHICE Sync (/contacts)	[ApiKeyAuth]	N/A (requiert clé Ctrl-M)	Refusé (401 Unauthorized)	401 Unauthorized	Technical Control-M only
-3. Non-régression Intégrale
-Espace Partenaire : Le flux JWT Axway existant (JwtBearerDefaults), la validation d'audience AxwayJwtAudienceValidator, les profils Anahice (PartnerRoleRequirement), la validation de validité de compte conseiller Salesforce (AccountValidityRequirement) et le DevBypass local fonctionnent sans aucune altération.
-ANAHICE / Control-M : Le filtre d'action technique [ApiKeyAuth] validant ApiKeys:ScheduledTasks pour les tâches batch reste 100% indépendant et préservé.
-Validation automatisée : 709 tests unitaires exécutés avec succès (0 échec).
-4. Fichiers modifiés et créés
-Fichier	Statut	Description
-src/WebApi/Authorization/Handlers/PartnerRoleAuthorizationHandler.cs	Modifié	Restauration de la validation stricte des profils partenaires (suppression du bypass client)
-src/WebApi/Authorization/Configuration/AuthorizationConfiguration.cs	Modifié	Découplage des politiques Partner-only et Shared (client:READ)
-src/WebApi/Authorization/Handlers/AccountValidityAuthorizationHandler.cs	Modifié	Exemption ciblée de la vérification conseiller pour l'identité client via IsClientPortal()
-src/WebApi/Authorization/Extensions/ClaimsPrincipalExtensions.cs	Modifié	Ajout de GetClientSalesforceId() et sécurisation de IsClientPortal()
-src/WebApi/Authentication/ApiKey/ClientPortalApiKeyDefaults.cs	Créé	Constantes de schéma, rôle EspaceClient et type de claim client_salesforce_id
-src/WebApi/Authentication/ApiKey/ClientPortalApiKeyOptions.cs	Créé	Classe d'options AuthenticationSchemeOptions pour l'API Key
-src/WebApi/Authentication/ApiKey/ClientPortalApiKeyHandler.cs	Créé	Handler d'authentification fail-closed avec validation de clé et détection des placeholders
-src/WebApi/Authentication/AuthenticationConfiguration.cs	Modifié	Configuration du PolicyScheme dynamique et gestion déterministe des conflits d'en-têtes
-src/WebApi/Configuration/ApiKeyOptions.cs	Modifié	Ajout de ClientPortal et ClientPortalSalesforceClientId
-src/WebApi/appsettings.Development.json	Modifié	Configuration des valeurs de test pour le dev local
-src/WebApi/appsettings.Deploy.json	Modifié	Placeholders XLDeploy pour les environnements de déploiement
-src/Tests/Authorization/PartnerRoleAuthorizationHandlerTests.cs	Modifié	Vérification du rejet des identités EspaceClient par PartnerRoleRequirement
-src/Tests/Authorization/ClaimsPrincipalExtensionsTests.cs	Modifié	Tests pour IsClientPortal() et GetClientSalesforceId()
-src/Tests/WebApi/Authorization/AccountValidityAuthorizationHandlerTests.cs	Créé	Tests de non-régression et d'exemption client pour la validité de compte
-src/Tests/WebApi/Authentication/ClientPortalApiKeyHandlerTests.cs	Créé	Tests complets du handler fail-closed (absence, placeholders, moindre privilège)
-src/Tests/WebApi/Authentication/DynamicAuthenticationSchemeSelectionTests.cs	Créé	Tests de sélection déterministe et prévention des fallbacks non sécurisés
+The current HZ6-211 implementation is satisfactory overall, with 709 passing unit tests.
+
+Do not redesign the authentication architecture. Perform only the following final targeted corrections before completing the ticket.
+
+Read AI_RULES.md and the relevant project documentation before making changes.
+
+## 1. Prevent unintended exposure of existing Client endpoints
+
+The current AuthorizationConfiguration treats the entire client:READ policy as shared between Espace Partenaire and Espace Client.
+
+This is not sufficient to guarantee application authorization isolation.
+
+A functional scope must not automatically determine application ownership.
+
+Review every existing endpoint using the client:READ policy.
+
+Preserve existing Espace Partenaire authorization behavior, including PartnerRoleRequirement, unless an endpoint has been explicitly confirmed as shared.
+
+Introduce or reuse distinct authorization policies for:
+
+- Partner-only client operations.
+- Client Portal-only operations.
+- Explicitly shared client operations, only when required.
+
+Reuse existing authorization requirements, handlers, permissions and naming conventions.
+
+Do not automatically expose all ClientController endpoints to Espace Client.
+
+For Sprint 0, apply a deny-by-default approach. If endpoint ownership cannot be established, preserve its existing partner-only authorization.
+
+Prepare a dedicated Client Portal authorization policy for HZ6-220 without implementing its business endpoint.
+
+Ensure that authorization policies remain independent of the temporary API Key authentication mechanism so they can be reused with future GAAP-backed JWT authentication.
+
+## 2. Secure Salesforce client identity resolution
+
+Review ClaimsPrincipalExtensions.GetClientSalesforceId().
+
+Remove the unvalidated fallback to client_id and salesforce_id.
+
+The client_id claim may identify an OAuth2 application rather than a Salesforce client.
+
+Use client_salesforce_id as the canonical internal Salesforce client identity claim.
+
+Only resolve this claim for a trusted, authenticated Client Portal identity.
+
+Handle missing, empty or conflicting identity claims securely.
+
+Do not anticipate future GAAP or Axway claim names.
+
+When the GAAP integration becomes available, trusted external identity claims will be explicitly mapped to the canonical internal claim.
+
+Review IsClientPortal() and ensure that an authenticated role string alone cannot incorrectly classify a partner identity as a client identity.
+
+## 3. Preserve existing validated functionality
+
+Preserve:
+
+- ClientPortalApiKeyHandler.
+- Constant-time API Key comparison.
+- Fail-closed configuration validation.
+- Server-side Salesforce test client association.
+- client:READ as the only temporary Client Portal scope.
+- Deterministic authentication scheme selection.
+- No fallback from invalid JWT authentication to API Key authentication.
+- Existing Espace Partenaire JWT validation.
+- Existing advisor account validity verification.
+- Existing ANAHICE and Control-M API Key authentication.
+- HZ6-212 API versioning and OpenAPI behavior.
+
+Do not introduce unrelated refactoring.
+
+## 4. Unit tests
+
+Extend the existing xUnit test suite to verify:
+
+- Client Portal identities cannot satisfy existing partner-only client:READ policies.
+- Partner identities cannot satisfy Client Portal-only policies.
+- Explicitly shared policies accept only the intended trusted identities.
+- Identical functional scopes do not bypass application isolation.
+- Missing client_salesforce_id does not produce a valid client identity.
+- client_id and salesforce_id are not accepted as unvalidated fallback identifiers.
+- Anonymous and partner identities cannot resolve a Client Portal Salesforce ID.
+- Existing Espace Partenaire and internal authentication behavior remains unchanged.
+
+Use existing xUnit, FluentAssertions and Moq conventions.
+
+Do not add integration test infrastructure or InternalsVisibleTo.
+
+## 5. Documentation and migration
+
+Update the existing authentication and authorization documentation to describe:
+
+- Temporary Sprint 0 API Key authentication.
+- Canonical client_salesforce_id claim.
+- Explicit Partner-only, Client-only and Shared authorization policies.
+- Future GAAP Client integration under RITM0001610889.
+- Future Axway-signed JWT authentication for Espace Client.
+- Removal of temporary API Key credentials and predefined Salesforce client configuration after migration.
+
+Document Gateway signing as a pending external validation if the actual Axway configuration cannot be verified.
+
+Do not implement HZ6-209, HZ6-220 or HZ6-224.
+
+## 6. Final validation
+
+Build the complete solution and run the entire existing unit test suite.
+
+Provide:
+
+- Final list of modified files.
+- Endpoint-level authorization matrix for existing ClientController actions.
+- Authentication and authorization non-regression results.
+- Actual build and test results.
+- Documentation updates.
+- Remaining external Axway and GAAP dependencies.
+- Final HZ6-211 acceptance criteria assessment.
+- Conventional Commit message.
+
+Do not claim complete acceptance while Gateway signing or resource-level authorization remains unverified.
+
+You are authorized to implement these final targeted corrections.
