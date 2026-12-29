@@ -1,21 +1,383 @@
-Les 4 ajustements ont été implémentés et validés par l'ensemble de la suite de tests.
+adapte ce prompt que chatgpt m'a donne pour kilo code de api patrimoine stp: # HZ6-211 — Final Authentication and Authorization Adjustments
 
-Synthèse des ajustements apportés
-Moindre Privilège (Least Privilege) :
-Le scope CGU:READ a été retiré des claims émis par ClientPortalApiKeyHandler.
-Seul le scope strict client:READ est conservé pour l'Espace Client.
-Identité Salesforce Client sécurisée (Enabler Sprint 0 / HZ6-220) :
-Ajout de l'option ClientPortalSalesforceClientId dans ApiKeyOptions.cs, appsettings.Development.json ("001devclient00000AAA") et appsettings.Deploy.json ("{{ClientPortalSalesforceClientId}}").
-Injection côté serveur du claim client_salesforce_id (ClientPortalApiKeyDefaults.ClientSalesforceIdClaimType) dans le ClaimsPrincipal. Le front-end ne peut ainsi pas forger arbitrairement un identifiant client non autorisé (prévention BOLA/IDOR).
-Ajout d'une documentation XML explicite rappelant le statut de mécanisme transitoire pour le Sprint 0 (en attendant le raccordement GAAP RITM0001610889).
-Résolution déterministe des conflits d'en-têtes :
-Dans AuthenticationConfiguration.SelectAuthenticationScheme, si une requête présente à la fois un token Authorization: Bearer ... et un header X-API-Key, le sélecteur privilégie le schéma standard JwtBearer (ou DevBypass en local) et n'active ClientPortalApiKey que lorsqu'un en-tête X-API-Key est fourni sans jeton Bearer.
-Robustesse et Factorisation des Autorisations :
-Centralisation de la vérification dans ClaimsPrincipalExtensions.IsClientPortal() avec vérification stricte de principal.Identity?.IsAuthenticated == true.
-Utilisation de cette extension dans PartnerRoleAuthorizationHandler et AccountValidityAuthorizationHandler.
-Validation par les Tests :
-Ajout de DynamicAuthenticationSchemeSelectionTests.cs (4 tests couvrant les cas sans header, API Key seule, API Key vide, et conflit Bearer + API Key).
-Mise à jour de ClientPortalApiKeyHandlerTests.cs (vérification de l'absence de CGU:READ et présence du claim client_salesforce_id).
-Compilation sans erreur et 701 tests unitaires exécutés avec 100% de réussite (0 échec).
-744.8 t/s
+Act as a Senior .NET 10 Software Architect and Security Engineer working on AEW PatrimonialAPI.
 
+The current HZ6-211 implementation has successfully introduced dual JWT and API Key authentication, including the latest four adjustments. The solution currently builds successfully, with 701 passing unit tests.
+
+Perform the final targeted adjustments described below.
+
+Do not redesign the entire authentication architecture or introduce unnecessary abstractions.
+
+## 1. Mandatory project instructions
+
+Before modifying any code:
+
+- Read and follow AI_RULES.md.
+- Review the existing PatrimonialAPI authentication and authorization documentation.
+- Review the Axway Gateway and GAAP Client architecture documentation.
+- Inspect the actual source code and existing unit tests.
+- Follow the existing Clean Architecture, naming conventions, dependency injection patterns and coding standards.
+- Keep all technical messages, logs, validation messages, comments and documentation in English.
+
+Reuse existing components whenever possible.
+
+## 2. Confirmed target architecture
+
+The definitive Espace Client authentication architecture will follow the same architectural pattern as Espace Partenaire.
+
+Both applications will use:
+
+- Dedicated Angular frontend applications.
+- Dedicated Axway applications.
+- Dedicated GAAP Client configurations.
+- OAuth2 / OpenID Connect Authorization Code Flow with PKCE.
+- Axway as the API Gateway.
+- JWT generation and signing by Axway for backend requests.
+- PatrimonialAPI as the shared backend.
+- Application-specific roles, scopes and authorization policies.
+
+The target authentication flow is:
+
+Angular Espace Client → Axway OAuth2/OIDC → GAAP Client EC → Angular authentication callback.
+
+The target API request flow is:
+
+Angular Espace Client → Axway Gateway → Axway-generated signed JWT → PatrimonialAPI.
+
+The GAAP Client integration is pending under RITM0001610889.
+
+Do not implement the future GAAP integration in this ticket. Its exact JWT claims, issuer, audience, identity provider configuration and Salesforce identity mapping have not yet been confirmed.
+
+## 3. Preserve the temporary Sprint 0 mechanism
+
+The current ClientPortalApiKeyHandler is a temporary enabler for Sprint 0.
+
+Preserve the existing implementation where appropriate:
+
+- ClientPortalApiKeyDefaults.
+- ClientPortalApiKeyOptions.
+- ClientPortalApiKeyHandler.
+- ApiKeys:ClientPortal.
+- ApiKeys:ClientPortalSalesforceClientId.
+- XL Deploy configuration placeholders.
+- Constant-time API Key comparison.
+- Server-side Salesforce client identity.
+- The EspaceClient role.
+- The client:READ scope only.
+
+Do not reintroduce CGU:READ or grant additional permissions without an explicit business requirement.
+
+Ensure the temporary API Key is never embedded in the Angular frontend, exposed in logs or returned in HTTP responses.
+
+Review whether the direct backend API Key mechanism can bypass Axway.
+
+The temporary mechanism must be explicitly controlled and must not introduce an unintended public authentication path.
+
+HZ6-211 requires the Gateway to sign backend requests. Verify whether the current Axway configuration satisfies this requirement.
+
+If the actual Gateway configuration is unavailable, document this as a pending external validation. Do not claim that Gateway signing has been implemented or verified.
+
+## 4. Strict application authorization isolation
+
+Review the following components carefully:
+
+- PartnerRoleAuthorizationHandler.cs.
+- AccountValidityAuthorizationHandler.cs.
+- ClaimsPrincipalExtensions.cs.
+- ScopeAuthorizationHandler.cs.
+- Existing authorization requirements and policies.
+- Controller and action authorization attributes.
+
+The current implementation allows an authenticated EspaceClient identity to satisfy PartnerRoleRequirement.
+
+Determine whether this creates unintended access to Espace Partenaire endpoints that also require client:READ.
+
+Do not rely exclusively on functional scopes to distinguish partner identities from client identities.
+
+The required authorization model is:
+
+| Endpoint category | Partner identity | Client identity |
+|---|---|---|
+| Partner-only | Allowed | Denied |
+| Client-only | Denied | Allowed |
+| Explicitly shared | Allowed | Allowed |
+| Internal ANAHICE / Control-M | Existing internal authentication only | Denied |
+
+All permissions remain subject to existing functional and resource-level authorization checks.
+
+Preserve the existing meaning of PartnerRoleRequirement.
+
+If the current requirement is genuinely shared, introduce or reuse an explicitly named shared requirement rather than silently broadening partner authorization.
+
+Introduce dedicated client authorization requirements or policies only where necessary.
+
+Do not automatically classify every ClientController endpoint as shared.
+
+Review actual endpoint authorization metadata and business usage.
+
+If endpoint ownership cannot be established from the available code and documentation, report it as an unresolved functional decision and do not broaden access.
+
+Remember that IncludeInDocuments controls OpenAPI documentation membership, not runtime authorization.
+
+## 5. Authentication-independent client identity
+
+Prepare the implementation for the future migration from API Key authentication to GAAP-backed JWT authentication.
+
+Client authorization must not depend exclusively on ClientPortalApiKeyHandler or the ClientPortalApiKey authentication scheme.
+
+The application should consume a trusted, normalized client identity independently of the original authentication mechanism.
+
+Review ClaimsPrincipalExtensions.IsClientPortal().
+
+Ensure that:
+
+- The identity is authenticated.
+- The client application identity is established through trusted authentication.
+- An arbitrary role string alone cannot trigger an authorization bypass.
+- Partner identities cannot be incorrectly classified as client identities.
+- The future Axway JWT identity can be supported without rewriting business handlers.
+
+Reuse existing identity abstractions if available.
+
+If no suitable abstraction exists, introduce the smallest necessary abstraction only if justified by the current implementation.
+
+Do not introduce a generic identity framework, additional authentication service or unnecessary architectural layers.
+
+## 6. Salesforce client identity validation
+
+Preserve the server-side association between the temporary Client Portal API Key and ClientPortalSalesforceClientId.
+
+Review the validation of this configuration.
+
+Ensure that Client Portal authentication fails securely when:
+
+- The configured API Key is missing or empty.
+- The configured Salesforce client ID is missing or empty.
+- Required configuration contains an unresolved XL Deploy placeholder.
+- The supplied API Key is invalid.
+
+Ensure that the client_salesforce_id claim is created only after successful authentication and configuration validation.
+
+Never derive the authenticated Salesforce client identity from an arbitrary HTTP header, route parameter or query string supplied by the frontend.
+
+Use the existing project validation conventions.
+
+Do not introduce unsupported assumptions about the Salesforce object type or identifier format.
+
+Keep the configured test Salesforce ID explicitly temporary.
+
+## 7. Dynamic authentication scheme selection
+
+Preserve the existing deterministic behavior in AuthenticationConfiguration.SelectAuthenticationScheme:
+
+- Bearer token present: select the existing JWT authentication path.
+- API Key present without Bearer token: select the appropriate API Key authentication path.
+- No credentials: preserve the existing JWT or explicitly configured local development behavior.
+
+Verify the following scenarios:
+
+- Valid JWT only.
+- Valid Client Portal API Key only.
+- Invalid Client Portal API Key.
+- Empty API Key header.
+- Bearer token and API Key supplied simultaneously.
+- Invalid Bearer token combined with a valid API Key.
+- Existing internal API Key authentication.
+- Missing credentials.
+- Local DevBypass configuration.
+
+An invalid Bearer token must not silently fall back to Client Portal API Key authentication.
+
+Ensure that DevBypass cannot become available in production through the new authentication selection logic.
+
+Preserve existing ANAHICE and Control-M authentication behavior.
+
+Do not change existing JWT signature validation, issuer validation, audience validation or token lifetime validation without a justified requirement.
+
+## 8. Account validity authorization
+
+Review AccountValidityAuthorizationHandler.
+
+The existing advisor-specific Salesforce account validity verification must remain unchanged for Espace Partenaire.
+
+Client identities must not be subjected to advisor-specific business rules.
+
+However, any exemption must be based on a trusted and successfully authenticated client identity.
+
+Do not introduce a general authorization bypass based solely on a role string.
+
+Ensure that anonymous, invalid or incorrectly classified identities cannot benefit from the exemption.
+
+## 9. Prepare HZ6-220 without implementing it
+
+HZ6-220 will introduce a dedicated Client Portal endpoint returning basic information about the authenticated Salesforce client:
+
+- First name.
+- Last name.
+- Email.
+
+The Salesforce client ID must be obtained from the trusted authenticated client context.
+
+Review whether PatrimonialAPI already provides an appropriate current-user or current-client abstraction.
+
+If an additional abstraction such as ICurrentClientContext is necessary, justify its introduction and keep it minimal.
+
+The future HZ6-220 business logic must remain independent of whether the identity originates from:
+
+- The temporary Client Portal API Key.
+- A future Axway-generated JWT following GAAP authentication.
+
+Do not implement the HZ6-220 controller, query, handler, DTO or Salesforce profile retrieval in this ticket.
+
+## 10. Preserve HZ6-212 API versioning
+
+Ensure that the adjustments remain compatible with the recently implemented API versioning architecture.
+
+Preserve:
+
+- Existing REST V1 routes.
+- Version-specific Swagger document filtering.
+- partner-v1.
+- client-portal-v1.
+- Existing Axway domain Swagger definitions.
+- Internal API documentation.
+- Existing XL Deploy placeholders.
+- Existing OpenAPI export behavior.
+
+Do not introduce unrelated Swagger changes.
+
+Document the future requirement to update Client Portal OpenAPI security definitions when migrating from the temporary API Key to OAuth2/OIDC.
+
+## 11. Unit testing strategy
+
+Use the existing test project and established frameworks:
+
+- xUnit.
+- FluentAssertions.
+- Moq.
+- Arrange-Act-Assert pattern.
+
+Do not introduce integration test projects, WebApplicationFactory, TestServer, Testcontainers or additional test infrastructure.
+
+Do not add InternalsVisibleTo or expose private/internal production members solely for testing purposes.
+
+Review and extend the existing tests where necessary:
+
+- ClientPortalApiKeyHandlerTests.
+- DynamicAuthenticationSchemeSelectionTests.
+- PartnerRoleAuthorizationHandlerTests.
+- AccountValidityAuthorizationHandlerTests.
+- Existing authorization and scope tests.
+
+Add focused unit tests covering:
+
+- Missing Salesforce client ID.
+- Empty Salesforce client ID.
+- Unresolved deployment configuration placeholders.
+- Invalid API Key.
+- Successful authentication with the expected trusted claims.
+- Absence of CGU:READ.
+- Rejection of unauthenticated client identities.
+- Rejection of client identities by partner-only requirements.
+- Client-only authorization.
+- Explicitly shared authorization.
+- Same-scope isolation between partner and client identities.
+- JWT precedence without insecure fallback.
+- Existing internal API Key authentication non-regression.
+- Existing advisor account validity behavior.
+
+Test observable behavior through existing public contracts wherever possible.
+
+Avoid duplicate, redundant or implementation-detail tests.
+
+## 12. Documentation updates
+
+Update the relevant existing documentation under docs/ and the HZ6-211 implementation plan.
+
+Document two distinct architectures.
+
+### Sprint 0 — Temporary architecture
+
+- Dedicated Axway Client Portal application without GAAP federation.
+- Temporary API Key authentication.
+- Server-side association with a predefined Salesforce test client.
+- Restricted client:READ scope.
+- Strict application authorization isolation.
+- Pending Gateway signing validation, where applicable.
+
+### Target architecture — GAAP Client integration
+
+- Dedicated Axway Client Portal application.
+- Dedicated GAAP Client configuration.
+- OAuth2/OIDC Authorization Code Flow with PKCE.
+- Axway-generated signed JWT.
+- Trusted authenticated client identity.
+- Application-specific authorization.
+- Shared PatrimonialAPI backend.
+
+Document the future migration strategy:
+
+- Remove the temporary ClientPortalApiKeyHandler when no longer required.
+- Remove temporary API Key options and deployment secrets.
+- Remove the predefined Salesforce client ID.
+- Simplify the dynamic authentication scheme where appropriate.
+- Adapt trusted JWT client identity resolution.
+- Preserve client authorization policies.
+- Preserve controllers, application handlers and business logic.
+- Update the Client Portal OpenAPI authentication configuration.
+
+Clearly identify RITM0001610889 as an external dependency.
+
+Do not invent future GAAP claims or configuration values.
+
+## 13. Implementation constraints
+
+- Perform targeted adjustments only.
+- Preserve the existing Clean Architecture.
+- Avoid unrelated refactoring.
+- Avoid unnecessary dependencies.
+- Do not modify business functionality outside HZ6-211.
+- Do not implement HZ6-209 Gateway configuration.
+- Do not implement HZ6-220.
+- Do not implement HZ6-224.
+- Preserve Espace Partenaire behavior.
+- Preserve ANAHICE and Control-M behavior.
+- Apply least privilege and fail-closed security principles.
+- Do not silently change existing authorization semantics.
+
+If an architectural decision cannot be resolved from the actual source code, documentation or confirmed requirements, explicitly report the blocker instead of making an unsafe assumption.
+
+## 14. Final validation
+
+After implementing the targeted corrections:
+
+1. Build the complete solution.
+2. Run the relevant authentication and authorization unit tests.
+3. Run the complete existing unit test suite.
+4. Review the final Git diff.
+5. Verify that no unrelated changes were introduced.
+6. Verify that no secrets are exposed.
+7. Update the implementation documentation.
+
+Provide a final pre-merge report containing:
+
+- Summary of the final adjustments.
+- Confirmed architectural decisions.
+- Modified and created files.
+- Authentication scheme selection matrix.
+- Application authorization matrix.
+- Salesforce identity validation behavior.
+- Espace Partenaire non-regression assessment.
+- ANAHICE and Control-M non-regression assessment.
+- HZ6-211 acceptance criteria coverage.
+- Actual build and unit test results.
+- Remaining Axway validations.
+- Future GAAP migration strategy.
+- Remaining risks and external dependencies.
+- Proposed Conventional Commit message.
+
+Distinguish between implemented functionality, unit-tested behavior and external runtime validations.
+
+Do not claim complete HZ6-211 acceptance if Gateway signing or endpoint authorization isolation remains unverified.
+
+You are authorized to implement these final targeted adjustments.
