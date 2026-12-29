@@ -1,96 +1,21 @@
-Perform a focused architecture and security review of the current HZ6-211 implementation.
+Les 4 ajustements ont été implémentés et validés par l'ensemble de la suite de tests.
 
-Do not modify source code until the proposed corrections have been explicitly approved.
+Synthèse des ajustements apportés
+Moindre Privilège (Least Privilege) :
+Le scope CGU:READ a été retiré des claims émis par ClientPortalApiKeyHandler.
+Seul le scope strict client:READ est conservé pour l'Espace Client.
+Identité Salesforce Client sécurisée (Enabler Sprint 0 / HZ6-220) :
+Ajout de l'option ClientPortalSalesforceClientId dans ApiKeyOptions.cs, appsettings.Development.json ("001devclient00000AAA") et appsettings.Deploy.json ("{{ClientPortalSalesforceClientId}}").
+Injection côté serveur du claim client_salesforce_id (ClientPortalApiKeyDefaults.ClientSalesforceIdClaimType) dans le ClaimsPrincipal. Le front-end ne peut ainsi pas forger arbitrairement un identifiant client non autorisé (prévention BOLA/IDOR).
+Ajout d'une documentation XML explicite rappelant le statut de mécanisme transitoire pour le Sprint 0 (en attendant le raccordement GAAP RITM0001610889).
+Résolution déterministe des conflits d'en-têtes :
+Dans AuthenticationConfiguration.SelectAuthenticationScheme, si une requête présente à la fois un token Authorization: Bearer ... et un header X-API-Key, le sélecteur privilégie le schéma standard JwtBearer (ou DevBypass en local) et n'active ClientPortalApiKey que lorsqu'un en-tête X-API-Key est fourni sans jeton Bearer.
+Robustesse et Factorisation des Autorisations :
+Centralisation de la vérification dans ClaimsPrincipalExtensions.IsClientPortal() avec vérification stricte de principal.Identity?.IsAuthenticated == true.
+Utilisation de cette extension dans PartnerRoleAuthorizationHandler et AccountValidityAuthorizationHandler.
+Validation par les Tests :
+Ajout de DynamicAuthenticationSchemeSelectionTests.cs (4 tests couvrant les cas sans header, API Key seule, API Key vide, et conflit Bearer + API Key).
+Mise à jour de ClientPortalApiKeyHandlerTests.cs (vérification de l'absence de CGU:READ et présence du claim client_salesforce_id).
+Compilation sans erreur et 701 tests unitaires exécutés avec 100% de réussite (0 échec).
+744.8 t/s
 
-Read AI_RULES.md and the existing authentication, authorization, Axway and API documentation before starting.
-
-The current implementation introduces a ClientPortalApiKey authentication handler and a dynamic JWT/API Key policy scheme. However, several acceptance criteria and architectural concerns remain unresolved.
-
-### 1. Axway authentication architecture
-
-HZ6-211 explicitly requires Axway to authenticate the API Key and sign the backend request.
-
-Review the current implementation against HZ6-209 and determine whether direct API Key authentication in PatrimonialAPI is actually required.
-
-Prefer the existing trusted Axway JWT authentication architecture where compatible.
-
-Determine whether the direct API Key handler should be removed, restricted to local development, or retained following an explicitly approved architectural decision.
-
-Ensure that the implementation cannot unintentionally bypass the Gateway.
-
-Do not assume the Client Portal JWT format, issuer, audience, signature keys or claims before confirmation with the Axway team.
-
-### 2. Application authorization isolation
-
-Review the modification of PartnerRoleAuthorizationHandler.
-
-A Client Portal identity must not automatically satisfy a PartnerRoleRequirement merely because it has the EspaceClient role.
-
-Distinguish partner-only, client-only and explicitly shared endpoints.
-
-Reuse existing authorization requirements, handlers and ApplicationPermissions wherever possible.
-
-Preserve all existing Espace Partenaire authorization behavior.
-
-Verify resource-level authorization in addition to functional scopes, particularly for ClientController endpoints.
-
-### 3. Salesforce client identity
-
-Implement or propose a trusted server-side association between the authenticated Client Portal identity and a configured test Salesforce client ID.
-
-Define how the authenticated Salesforce client ID will be exposed to the Application layer for HZ6-220.
-
-Do not trust a Salesforce client ID supplied freely by the frontend.
-
-Use synthetic test data or an explicitly approved test account.
-
-### 4. Least privilege
-
-Review the justification for granting CGU:READ to Client Portal identities.
-
-Restrict permissions to client:READ unless additional scopes are explicitly required and approved.
-
-### 5. Authentication scheme selection
-
-Review ForwardDefaultSelector and its interaction with existing JWT Bearer, DevBypass and internal API Key authentication.
-
-Preserve ANAHICE and Control-M authentication.
-
-Define deterministic behavior when multiple credentials are supplied.
-
-Do not assume AuthenticateResult.NoResult automatically triggers another authentication handler.
-
-### 6. Account validity authorization
-
-Review the Client Portal bypass in AccountValidityAuthorizationHandler.
-
-Advisor-specific Salesforce validation must not apply to client identities, but the exemption must rely on a trusted and explicitly authenticated application identity.
-
-Do not introduce a generic authorization bypass based solely on a role string.
-
-### 7. Unit tests
-
-Use the existing xUnit, FluentAssertions and Moq test infrastructure.
-
-Cover authentication scheme selection, invalid credentials, missing configuration, trusted application identity, Salesforce ID mapping, partner-only endpoint rejection, client-only authorization, shared authorization, least privilege and internal API Key non-regression.
-
-Do not add integration test infrastructure.
-
-### 8. Documentation and deliverables
-
-Provide:
-
-- Current implementation audit.
-- Confirmed architectural and security issues.
-- Proposed target architecture.
-- Exact impacted files.
-- Authentication and authorization matrix.
-- Dependencies and decisions required from the Axway team.
-- Salesforce client identity mapping strategy.
-- Unit testing strategy.
-- Acceptance criteria coverage matrix.
-- Documentation updates required.
-
-Distinguish confirmed facts from assumptions and pending external validations.
-
-Do not modify source code until explicit approval is provided.
