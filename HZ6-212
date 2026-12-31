@@ -1,24 +1,134 @@
-La branche feat/HZ6-220-client-portal-swagger-endpoints a été créée et le ticket HZ6-220 a été implémenté conformément aux conventions du projet :
+# HZ6-220 — Final Pre-Merge Validation
 
-Ce qui a été mis en place
-Branche Git dédiée :
-feat/HZ6-220-client-portal-swagger-endpoints (basée sur feat/HZ6-211-api-key-auth-middleware).
-DTO & Modèle CQRS (Application) :
-ClientPortalProfileDto : record immuable avec { get; init; } exposant Id, Civilite, FirstName, LastName, Email.
-GetClientPortalProfileQuery & GetClientPortalProfileHandler :
-Résolution des informations du client depuis Salesforce (Account avec fallback moral/physique pour la civilité et le nom).
-Gestion des cas d'erreur (ClientNotFoundException, validation de l'identifiant, échappement SOQL).
-Controller REST dédié Espace Client (WebApi) :
-ClientPortalController avec la route GET /v1/ClientPortal/me :
-Protégée par la policy [Authorize(Policy = ApplicationPermissions.ClientPortalClientRead)] (exige client:READ et le rôle EspaceClient injecté par le ClientPortalApiKeyHandler de HZ6-211).
-Identification automatique et sécurisée du client via la claim interne de confiance User.GetClientSalesforceId().
-Taguée [IncludeInDocuments("client", "client-portal")] pour figurer dans la collection Swagger spécifique Espace Client (client-portal-v1) et le domaine client.
-Configuration OpenAPI / Swagger :
-Ajustement de DomainScopeDocumentFilter pour déclarer à la fois le schéma ApiKey (X-API-Key) et OAuth2 (client:READ) sur le document client-portal-v1.
-Tests unitaires exhaustifs (xUnit + Moq + FluentAssertions) :
-GetClientPortalProfileHandlerTests : cas nominal physique, personne morale, client introuvable, requêtes nulles/blanches, échappement SOQL.
-ClientPortalControllerTests : accès autorisé avec profil retourné, rejet en cas d'absence de claim Salesforce client ou utilisateur anonyme.
-SwaggerVersioningTests : validation des schémas de sécurité et de l'inclusion stricte de l'endpoint dans client-portal-v1.
-Résultat : 728 tests passés avec succès (0 échec).
-Fichier de test local PatrimonialAPI.http :
-Ajout du cas de test 7. Test Espace Client (ClientPortalController) pour tester GET /v1/ClientPortal/me avec X-API-Key.
+The current HZ6-220 implementation has been completed with 728 passing unit tests.
+
+Perform a targeted pre-merge review and correct only confirmed issues. Do not redesign the implementation.
+
+Read AI_RULES.md and the relevant PatrimonialAPI, Salesforce, Axway and OpenAPI documentation before making changes.
+
+## 1. Swagger application isolation
+
+Inspect the generated OpenAPI documents and all IncludeInDocuments attributes.
+
+Ensure that:
+
+- client-portal-v1 contains only endpoints explicitly authorized for Espace Client.
+- The 15 historical ClientController endpoints reserved for Espace Partenaire are excluded from client-portal-v1.
+- GET /v1/ClientPortal/me is included in client-portal-v1.
+- The new Client Portal endpoint is excluded from partner-v1.
+- Existing partner, domain and internal Swagger contracts remain compatible.
+
+Review whether the new Client Portal endpoint should also be included in the existing client domain document according to the Axway publication strategy.
+
+Do not change existing domain contracts without justification.
+
+## 2. OpenAPI security definitions
+
+Inspect DomainScopeDocumentFilter and the actual generated OpenAPI JSON.
+
+Verify the difference between alternative security requirements (OR) and combined security requirements (AND).
+
+For Sprint 0, document only authentication mechanisms actually supported by the published Client Portal contract.
+
+Do not advertise future GAAP-backed OAuth2 authentication as currently operational.
+
+Preserve existing Espace Partenaire OAuth2 definitions and internal API Key authentication.
+
+Distinguish external Axway authentication from backend authentication.
+
+## 3. Client profile DTO
+
+Review ClientPortalProfileDto against the HZ6-220 acceptance criteria.
+
+The requested properties are:
+
+- FirstName
+- LastName
+- Email
+
+Confirm whether Id and Civilite are justified by documented functional requirements.
+
+Avoid exposing the internal Salesforce identifier unless explicitly required.
+
+Do not introduce unnecessary personal data into the response.
+
+## 4. Salesforce integration
+
+Review GetClientPortalProfileHandler.
+
+Verify:
+
+- Reuse of existing Salesforce services and query conventions.
+- Correct Salesforce Account identification.
+- Correct mapping for individual and corporate clients.
+- Correct email field selection.
+- Secure SOQL construction and escaping.
+- Null and missing field handling.
+- ClientNotFoundException behavior.
+- Existing exception handling conventions.
+
+Do not invent Salesforce field mappings or business rules.
+
+Report undocumented mappings as pending functional validation.
+
+## 5. Authentication and authorization
+
+Preserve ApplicationPermissions.ClientPortalClientRead.
+
+Ensure that the client identity is obtained exclusively from the trusted authenticated client context through GetClientSalesforceId().
+
+Do not accept arbitrary Salesforce IDs from route parameters, query strings, request bodies or HTTP headers.
+
+Verify that missing or invalid client identity fails securely.
+
+Ensure that Espace Partenaire identities cannot access the Client Portal endpoint.
+
+Preserve HZ6-211 authentication and authorization behavior.
+
+## 6. Unit tests
+
+Review and extend the existing tests only where necessary.
+
+Verify:
+
+- Successful profile retrieval.
+- Missing authenticated client identity.
+- Unauthorized partner identity at the authorization policy level.
+- Salesforce client not found.
+- Salesforce field mapping and null handling.
+- Strict Swagger document isolation.
+- Correct OpenAPI security requirements.
+
+Use existing xUnit, Moq, FluentAssertions and AAA conventions.
+
+Do not introduce integration test infrastructure or InternalsVisibleTo.
+
+Do not claim that direct controller unit tests execute ASP.NET Core authorization middleware.
+
+## 7. Final validation
+
+Build the complete solution and run all unit tests.
+
+Generate and inspect the actual OpenAPI JSON files.
+
+Review the PatrimonialAPI.http request without exposing real credentials.
+
+Update the relevant existing documentation.
+
+Provide a final report containing:
+
+- Confirmed issues and corrections.
+- Modified files.
+- Final Client Portal DTO contract.
+- Salesforce field mapping.
+- Endpoint authorization matrix.
+- Generated Swagger endpoint counts.
+- OpenAPI security requirements.
+- Actual build and test results.
+- HZ6-220 acceptance criteria coverage.
+- Remaining Axway and GAAP dependencies.
+- Proposed Conventional Commit message.
+
+Do not implement unrelated functionality or modify HZ6-209 and HZ6-224.
+
+If no issue is confirmed, do not introduce unnecessary code changes.
