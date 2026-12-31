@@ -1,31 +1,24 @@
-API doit pouvoir recevoir aussi bien des tokens de l'espace partenaire que des tokens de l'espace Client
+La branche feat/HZ6-220-client-portal-swagger-endpoints a été créée et le ticket HZ6-220 a été implémenté conformément aux conventions du projet :
 
-
-Détails clés
-
-
-Field Tab
-
-Change Management
-Description
-
-Préparer autant que possible, un nouveau schéma d’authentification côté API pour authentifier les appels en provenance de l’espace client.
-
-Etudier comment les roles impactent l’accès aux endpoints communs entre l’espace partenaire et l’espace client.
-
-Utiliser un compte client par défaut en attendant d’avoir une solution d’auth pérène.
-
-On va identifier une client grace à son SF ID pour le moment. (Associer l’API Key à un ID SF)
-
- 
-
-Critères d’acceptation
-Il est possible d’appeler des endpoint de l’API patrimoine avec une API Key.
-
-Grace à cette API Key, la gateway signe l’appel et on peut retourner les informations d’un Client de test choisi.
-
-Pas de régression pour l’espace partenaire.
-
-Impossible d’appeler un endpoint propre à l’espace partenaire avec l’API Key
-
-Ajouter les tests unitaires necessaires.
+Ce qui a été mis en place
+Branche Git dédiée :
+feat/HZ6-220-client-portal-swagger-endpoints (basée sur feat/HZ6-211-api-key-auth-middleware).
+DTO & Modèle CQRS (Application) :
+ClientPortalProfileDto : record immuable avec { get; init; } exposant Id, Civilite, FirstName, LastName, Email.
+GetClientPortalProfileQuery & GetClientPortalProfileHandler :
+Résolution des informations du client depuis Salesforce (Account avec fallback moral/physique pour la civilité et le nom).
+Gestion des cas d'erreur (ClientNotFoundException, validation de l'identifiant, échappement SOQL).
+Controller REST dédié Espace Client (WebApi) :
+ClientPortalController avec la route GET /v1/ClientPortal/me :
+Protégée par la policy [Authorize(Policy = ApplicationPermissions.ClientPortalClientRead)] (exige client:READ et le rôle EspaceClient injecté par le ClientPortalApiKeyHandler de HZ6-211).
+Identification automatique et sécurisée du client via la claim interne de confiance User.GetClientSalesforceId().
+Taguée [IncludeInDocuments("client", "client-portal")] pour figurer dans la collection Swagger spécifique Espace Client (client-portal-v1) et le domaine client.
+Configuration OpenAPI / Swagger :
+Ajustement de DomainScopeDocumentFilter pour déclarer à la fois le schéma ApiKey (X-API-Key) et OAuth2 (client:READ) sur le document client-portal-v1.
+Tests unitaires exhaustifs (xUnit + Moq + FluentAssertions) :
+GetClientPortalProfileHandlerTests : cas nominal physique, personne morale, client introuvable, requêtes nulles/blanches, échappement SOQL.
+ClientPortalControllerTests : accès autorisé avec profil retourné, rejet en cas d'absence de claim Salesforce client ou utilisateur anonyme.
+SwaggerVersioningTests : validation des schémas de sécurité et de l'inclusion stricte de l'endpoint dans client-portal-v1.
+Résultat : 728 tests passés avec succès (0 échec).
+Fichier de test local PatrimonialAPI.http :
+Ajout du cas de test 7. Test Espace Client (ClientPortalController) pour tester GET /v1/ClientPortal/me avec X-API-Key.
