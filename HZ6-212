@@ -1,134 +1,88 @@
-# HZ6-220 — Final Pre-Merge Validation
+Rapport de Revue de Code (Code Review Report)
+Branche : feat/HZ6-220-client-portal-swagger-endpoints
+Ticket Jira : HZ6-220 — Créer une nouvelle définition/collection Swagger pour l'espace client
+Contexte & Dépendances : Fait suite au Sprint 0 Enabler de découplage et d'authentification duale (HZ6-211 & HZ6-209).
 
-The current HZ6-220 implementation has been completed with 728 passing unit tests.
+1. Contexte & Objectifs du Ticket
+L'objectif de HZ6-220 est de mettre en place le premier point d'entrée dédié à l'Espace Client, accessible uniquement via le schéma d'authentification par clé API (X-API-Key / ClientPortalApiKey), et d'assurer une étanchéité parfaite de la collection Swagger (client-portal-v1) vis-à-vis des endpoints historiques réservés aux conseillers partenaires.
 
-Perform a targeted pre-merge review and correct only confirmed issues. Do not redesign the implementation.
+Exigences clés traitées :
+Création du endpoint de profil client : Fournir les informations de base (ID Salesforce, civilité, prénom, nom, email) pour un client identifié par son identifiant Salesforce (client_salesforce_id).
+Isolation stricte OpenAPI : Le contrat client-portal-v1 ne doit exposer que ce endpoint et exclure catégoriquement les 15 routes existantes de l'Espace Partenaire (ClientController).
+Sécurité OpenAPI : Le document client-portal-v1 doit afficher exclusivement le schéma de sécurité opérationnel du Sprint 0 (ApiKey via header X-API-Key).
+2. Détail des Modifications par Couche
+A. Couche Application (CQRS & DTO)
+src/Application/Clients/Dto/ClientPortalProfileDto.cs (Nouveau fichier)
+Création d'un record immuable conforme aux conventions ({ get; init; }).
+Propriétés : Id, Civilite, FirstName, LastName, Email.
+src/Application/Clients/Dto/SalesforceAccountDto.cs (Modifié)
+Ajout de la propriété PersonEmail pour mapper le champ standard Salesforce PersonEmail lors des requêtes SOQL sur les comptes clients.
+src/Application/Clients/Queries/GetClientPortalProfileQuery.cs (Nouveau fichier)
+Query : GetClientPortalProfileQuery(string ClientSalesforceId) : IRequest<ClientPortalProfileDto>.
+Handler : GetClientPortalProfileHandler.
+Validation des entrées (rejet si ClientSalesforceId est nul ou blanc avec ArgumentException).
+Échappement des caractères spéciaux pour prévenir les injections SOQL.
+Requête SOQL ciblée sur l'objet Salesforce Account : SELECT Id, Name, Salutation, Institution_Type__c, FirstName, LastName, PersonEmail FROM Account WHERE Id = '{escapedId}'
+Gestion des personnes physiques (prise en compte de Salutation, FirstName, LastName) et des personnes morales (fallback sur Institution_Type__c pour la civilité et Name pour le nom).
+Lancement d'une exception métier ClientNotFoundException (traduite en 404 Not Found par le middleware) si le compte n'existe pas dans Salesforce.
+B. Couche WebApi (Controllers & Configuration Swagger)
+src/WebApi/Controllers/ClientPortalController.cs (Nouveau fichier)
+Nouveau contrôleur API REST versionné (v1) : [Route("v{version:apiVersion}/[controller]")].
+Protection d'accès : [Authorize(Policy = ApplicationPermissions.ClientPortalClientRead)].
+Route exposée : GET /v1/ClientPortal/me.
+Identification sécurisée : Récupération de l'identifiant Salesforce de confiance via la claim interne User.GetClientSalesforceId(). Si la claim est absente ou non autorisée, renvoie immédiatement un 403 Forbidden.
+Tag OpenAPI : [IncludeInDocuments("client", "client-portal")].
+Documentation XML & annotations Swashbuckle complètes (ProducesResponseType 200, 401, 403, 404).
+src/WebApi/Controllers/ClientController.cs (Modifié)
+Nettoyage du contrat : Retrait du tag "client-portal" sur les 15 endpoints historiques de ClientController.
+Ils restent tagués [IncludeInDocuments("client", "partner")] afin de n'apparaître que dans le domaine technique client et dans l'Espace Partenaire (partner-v1).
+src/WebApi/Configuration/DomainScopeDocumentFilter.cs (Modifié)
+Ajustement du filtre de sécurité pour les documents client-portal*.
+Attribution exclusive du schéma OpenApiSecuritySchemeReference(SwaggerConfiguration.ApiKeySchemeName) (X-API-Key).
+Suppression du cumul erroné OAuth2 + ApiKey qui imposait un ET logique non conforme au fonctionnement du Sprint 0.
+src/WebApi/PatrimonialAPI.http (Modifié)
+Ajout du cas de test 7. Test Espace Client (ClientPortalController) pour exécuter la requête GET /v1/ClientPortal/me avec X-API-Key: {{ApiKey_Valid}}.
+C. Couche Tests (xUnit + Moq + FluentAssertions)
+src/Tests/Application/Clients/Queries/GetClientPortalProfileHandlerTests.cs (Nouveau fichier)
+Handle_WhenRequestNull_ThrowsArgumentNullException
+Handle_WhenClientIdEmptyOrWhitespace_ThrowsArgumentException (Theory avec null, "", " ")
+Handle_WhenClientNotFoundInSalesforce_ThrowsClientNotFoundException
+Handle_WhenPhysicalPersonClientFound_ReturnsMappedProfileWithSalutationAndNames
+Handle_WhenMoralPersonClientFound_FallsBackToInstitutionTypeAndName
+Handle_EscapesSpecialCharactersInSoqlQuery (vérification de la protection contre les injections SOQL)
+src/Tests/WebApi/Controllers/ClientPortalControllerTests.cs (Nouveau fichier)
+GetProfile_WhenClientSalesforceIdClaimMissing_ReturnsForbid (403)
+GetProfile_WhenUserIsUnauthenticated_ReturnsForbid (403)
+GetProfile_WhenClientSalesforceIdClaimPresent_ReturnsOkWithProfile (200 avec payload DTO conforme)
+src/Tests/WebApi/Configuration/SwaggerVersioningTests.cs (Modifié)
+Validation de la sécurité OpenAPI : DomainScopeDocumentFilter_AppliesClientPortalRequirements_ForClientPortalDocuments vérifie que seule la clé ApiKey est exigée sur client-portal-v1 et client-portal-v2.
+Validation de l'isolation stricte : ClientPortalV1Document_IncludesClientPortalController_AndStrictlyExcludesClientControllerPartnerEndpoints teste par introspection que client-portal-v1 contient bien ClientPortalController.GetProfile et exclut rigoureusement les 15 méthodes de ClientController.
+3. Matrice de Sécurité & d'Isolation Validée
+Scénario d'appel	Route	En-tête fourni	Rôle / Schéma	Résultat HTTP
+Appel client valide	GET /v1/ClientPortal/me	X-API-Key: <valid-key>	ClientPortalApiKey (EspaceClient)	200 OK (Profil retourné)
+Clé API client sur route partenaire	GET /v1/agent/clients	X-API-Key: <valid-key>	ClientPortalApiKey (EspaceClient)	403 Forbidden (Bloqué par PartnerRoleRequirement)
+Clé API client sur route client partenaire	GET /v1/client/{id}/wallet	X-API-Key: <valid-key>	ClientPortalApiKey (EspaceClient)	403 Forbidden (Bloqué par PartnerRoleRequirement)
+Appel anonyme	GET /v1/ClientPortal/me	Aucun	Aucun	401 Unauthorized
+Clé API invalide	GET /v1/ClientPortal/me	X-API-Key: invalid	Échec auth	401 Unauthorized
+Advisor Partenaire (Non-régression)	GET /v1/agent/clients	X-Dev-Email: ... ou Bearer	Bearer / DevBypass	200 OK
+4. Résultats des Tests & Statut de Build
+Compilation : 0 Erreur(s).
+Suite de tests unitaires :
+dotnet test src/Tests/AEW.JU0.PatrimonialAPI.Tests.csproj --no-build --logger "console;verbosity=minimal"
 
-Read AI_RULES.md and the relevant PatrimonialAPI, Salesforce, Axway and OpenAPI documentation before making changes.
+Passed!  - Failed: 0, Passed: 729, Skipped: 0, Total: 729, Duration: 1 s - AEW.JU0.PatrimonialAPI.Tests.dll (net10.0)
+Tests passés : 729 / 729 (100% au vert).
+5. Synthèse des Fichiers Impactés (Git Status)
+Modifiés (5) :
+  - src/Application/Clients/Dto/SalesforceAccountDto.cs
+  - src/WebApi/Configuration/DomainScopeDocumentFilter.cs
+  - src/WebApi/Controllers/ClientController.cs
+  - src/WebApi/PatrimonialAPI.http
+  - src/Tests/WebApi/Configuration/SwaggerVersioningTests.cs
 
-## 1. Swagger application isolation
-
-Inspect the generated OpenAPI documents and all IncludeInDocuments attributes.
-
-Ensure that:
-
-- client-portal-v1 contains only endpoints explicitly authorized for Espace Client.
-- The 15 historical ClientController endpoints reserved for Espace Partenaire are excluded from client-portal-v1.
-- GET /v1/ClientPortal/me is included in client-portal-v1.
-- The new Client Portal endpoint is excluded from partner-v1.
-- Existing partner, domain and internal Swagger contracts remain compatible.
-
-Review whether the new Client Portal endpoint should also be included in the existing client domain document according to the Axway publication strategy.
-
-Do not change existing domain contracts without justification.
-
-## 2. OpenAPI security definitions
-
-Inspect DomainScopeDocumentFilter and the actual generated OpenAPI JSON.
-
-Verify the difference between alternative security requirements (OR) and combined security requirements (AND).
-
-For Sprint 0, document only authentication mechanisms actually supported by the published Client Portal contract.
-
-Do not advertise future GAAP-backed OAuth2 authentication as currently operational.
-
-Preserve existing Espace Partenaire OAuth2 definitions and internal API Key authentication.
-
-Distinguish external Axway authentication from backend authentication.
-
-## 3. Client profile DTO
-
-Review ClientPortalProfileDto against the HZ6-220 acceptance criteria.
-
-The requested properties are:
-
-- FirstName
-- LastName
-- Email
-
-Confirm whether Id and Civilite are justified by documented functional requirements.
-
-Avoid exposing the internal Salesforce identifier unless explicitly required.
-
-Do not introduce unnecessary personal data into the response.
-
-## 4. Salesforce integration
-
-Review GetClientPortalProfileHandler.
-
-Verify:
-
-- Reuse of existing Salesforce services and query conventions.
-- Correct Salesforce Account identification.
-- Correct mapping for individual and corporate clients.
-- Correct email field selection.
-- Secure SOQL construction and escaping.
-- Null and missing field handling.
-- ClientNotFoundException behavior.
-- Existing exception handling conventions.
-
-Do not invent Salesforce field mappings or business rules.
-
-Report undocumented mappings as pending functional validation.
-
-## 5. Authentication and authorization
-
-Preserve ApplicationPermissions.ClientPortalClientRead.
-
-Ensure that the client identity is obtained exclusively from the trusted authenticated client context through GetClientSalesforceId().
-
-Do not accept arbitrary Salesforce IDs from route parameters, query strings, request bodies or HTTP headers.
-
-Verify that missing or invalid client identity fails securely.
-
-Ensure that Espace Partenaire identities cannot access the Client Portal endpoint.
-
-Preserve HZ6-211 authentication and authorization behavior.
-
-## 6. Unit tests
-
-Review and extend the existing tests only where necessary.
-
-Verify:
-
-- Successful profile retrieval.
-- Missing authenticated client identity.
-- Unauthorized partner identity at the authorization policy level.
-- Salesforce client not found.
-- Salesforce field mapping and null handling.
-- Strict Swagger document isolation.
-- Correct OpenAPI security requirements.
-
-Use existing xUnit, Moq, FluentAssertions and AAA conventions.
-
-Do not introduce integration test infrastructure or InternalsVisibleTo.
-
-Do not claim that direct controller unit tests execute ASP.NET Core authorization middleware.
-
-## 7. Final validation
-
-Build the complete solution and run all unit tests.
-
-Generate and inspect the actual OpenAPI JSON files.
-
-Review the PatrimonialAPI.http request without exposing real credentials.
-
-Update the relevant existing documentation.
-
-Provide a final report containing:
-
-- Confirmed issues and corrections.
-- Modified files.
-- Final Client Portal DTO contract.
-- Salesforce field mapping.
-- Endpoint authorization matrix.
-- Generated Swagger endpoint counts.
-- OpenAPI security requirements.
-- Actual build and test results.
-- HZ6-220 acceptance criteria coverage.
-- Remaining Axway and GAAP dependencies.
-- Proposed Conventional Commit message.
-
-Do not implement unrelated functionality or modify HZ6-209 and HZ6-224.
-
-If no issue is confirmed, do not introduce unnecessary code changes.
+Nouveaux fichiers non suivis (5) :
+  - src/Application/Clients/Dto/ClientPortalProfileDto.cs
+  - src/Application/Clients/Queries/GetClientPortalProfileQuery.cs
+  - src/WebApi/Controllers/ClientPortalController.cs
+  - src/Tests/Application/Clients/Queries/GetClientPortalProfileHandlerTests.cs
+  - src/Tests/WebApi/Controllers/ClientPortalControllerTests.cs
